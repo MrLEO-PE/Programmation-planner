@@ -883,7 +883,7 @@ function renderImport(){
       <td>${DAYS[r.day].slice(0,3)}</td>
       <td><input type="time" id="start_${i}" value="${r.start}" style="width:100px;"></td>
       <td><input type="time" id="end_${i}" value="${r.end}" style="width:100px;"></td>
-      <td><input type="text" id="cls_${i}" value="${esc(r.className)}" style="width:110px;">${r.swim?' <span class="tag status-swim">swim</span>':''}</td>
+      <td><input type="text" id="cls_${i}" value="${esc(r.className)}" style="width:110px;">${r.pupils?` <span class="hint">${r.pupils} pupils</span>`:''}${r.swim?' <span class="tag status-swim">swim</span>':''}</td>
       <td><input type="text" id="tch_${i}" value="${esc(r.teacher)}" style="width:140px;"></td>
     </tr>`));
   });
@@ -1052,6 +1052,7 @@ function parseTimetableSheet(sheet, options){
     if(timeTxt) currentTimeText = timeTxt;
     const timeMatch = currentTimeText.match(/(\d{1,2})[:.h](\d{2})\s*[-–to]+\s*(\d{1,2})[:.h](\d{2})/i);
     if(!timeMatch) continue; // no valid time range yet (e.g. above header, or break/lunch row with odd format)
+    if(/break|lunch|cca/i.test(cellAt(r,periodCol))) continue; // break, lunch and CCA rows hold no PE lessons to plan
     const start = timeMatch[1].padStart(2,'0')+':'+timeMatch[2];
     const end = timeMatch[3].padStart(2,'0')+':'+timeMatch[4];
 
@@ -1075,8 +1076,12 @@ function parseTimetableSheet(sheet, options){
         if(!lines.length) return;
         // "5S Sw" on the first line: class 5S, and that lesson is swimming
         const swim = SWIM_MARK.test(lines[0]);
-        const className = lines[0].replace(SWIM_MARK, '').trim();
-        const push = row=>rows.push(swim ? {...row, swim:true} : row);
+        let className = lines[0].replace(SWIM_MARK, '').trim();
+        // "5S (23)": pupils in brackets. Small numbers like "(3)" count classes in a block, so they stay in the name.
+        const size = className.match(/\s*\((\d{1,2})\)$/);
+        const pupils = size && +size[1] >= 5 ? +size[1] : null;
+        if(pupils) className = className.slice(0, size.index).trim();
+        const push = row=>rows.push({...row, ...(swim ? {swim:true} : {}), ...(pupils ? {pupils} : {})});
         const teacherRaw = lines.slice(1).join('/');
         const teacherList = teacherRaw.split(/[\/,+&]/).map(t=>t.trim()).filter(Boolean);
         if(teacherList.length<=1){
@@ -1123,7 +1128,8 @@ function parseTimetableSheet(sheet, options){
         // teacher ("8 BCH (4) · Alan"), so the same group keeps its name every day.
         // A primary class with two adults (e.g. "Redha + AT") stays one class.
         const leadYear = parseInt((className.match(/^\d{1,2}/)||['0'])[0], 10);
-        if(options.secondarySplit && !(leadYear>=1 && leadYear<=6)){
+        // A group with its own size, e.g. "10 IG (19)" with two teachers, is one co-taught group.
+        if(options.secondarySplit && !pupils && !(leadYear>=1 && leadYear<=6)){
           teacherList.forEach(teacher=>push({day: dayIdx, start, end, className: `${className} · ${teacher}`, teacher}));
           return;
         }
@@ -1262,14 +1268,19 @@ async function commitImport(){
 
   // 2. create any needed classes
   const classIdFor = {};
+  const pupilsFor = {}; // first size the sheet gives for each class
+  IMPORT.rows.forEach(r=>{ if(r.pupils && !pupilsFor[r.className]) pupilsFor[r.className] = r.pupils; });
   for(const cname of IMPORT.uniqueClasses){
     let existing = STATE.classes.find(c=>c.name.toLowerCase()===cname.toLowerCase());
     if(!existing){
-      const {data, error} = await sb.from('classes').insert({school_id: STATE.currentSchoolId, name: cname, year_group_id: yearGroupIdFor[cname]||null}).select().single();
+      const {data, error} = await sb.from('classes').insert({school_id: STATE.currentSchoolId, name: cname, year_group_id: yearGroupIdFor[cname]||null, pupils: pupilsFor[cname]||null}).select().single();
       if(error){ alert('Could not create class "'+cname+'": '+error.message); return; }
       STATE.classes.push(data);
       existing = data;
       newClassIds.push(data.id);
+    } else if(!existing.pupils && pupilsFor[cname]){
+      if(!await dbWrite(sb.from('classes').update({pupils: pupilsFor[cname]}).eq('id', existing.id), 'set pupil number')) return;
+      existing.pupils = pupilsFor[cname];
     }
     classIdFor[cname] = existing.id;
   }
