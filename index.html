@@ -801,8 +801,8 @@ function renderImport(){
       </label>
       <label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer;">
         <input type="checkbox" id="optSecondarySplit" ${IMPORT.options.secondarySplit?'checked':''} onchange="toggleImportOption('secondarySplit', this.checked)" style="margin-top:3px;">
-        <span><b>Secondary (Year 7–11): split into gender groups.</b><br>
-        <span class="hint">A code like "8BC" with 2 teacher names becomes "8BC boys" and "8BC girls". 4 teachers becomes boys1/boys2/girls1/girls2, and so on — split by count only, not by reading actual gender.</span></span>
+        <span><b>Secondary (Year 7–11): one group per teacher.</b><br>
+        <span class="hint">A block like "8 BCH (4)" with 4 teacher names becomes 4 teaching groups: "8 BCH (4) · Alan", "8 BCH (4) · Leo", and so on. Write a block with the same label every day it meets, so each group keeps its name all week.</span></span>
       </label>
     </div>
   </div>`);
@@ -1058,25 +1058,14 @@ function parseTimetableSheet(sheet, options){
     Object.entries(dayCols).forEach(([dayIdxStr,col])=>{
       const dayIdx = parseInt(dayIdxStr,10);
       const span = daySpan[dayIdx];
-      if(span>=2){
-        const m = mergeAt(r, col);
-        if(m && isMergeTopLeft(m,r,col) && (m.e.c-m.s.c+1)>=2){
-          pushEntry(col);
-          return;
-        }
-      }
-      // otherwise treat each column in the day's span separately
+      // each column in the day's span; a merged cell (one block over the whole day,
+      // or two blocks side by side) is read once, from its top-left column
       for(let cc=col; cc<col+span; cc++){
         const cm = mergeAt(r,cc);
         if(cm && !isMergeTopLeft(cm,r,cc)) continue; // continuation of a merge, skip
         pushEntryAt(cc);
       }
       function pushEntryAt(cc){
-        const txt = cellAt(r,cc);
-        if(!txt.trim()) return;
-        addRow(txt, dayIdx);
-      }
-      function pushEntry(cc){
         const txt = cellAt(r,cc);
         if(!txt.trim()) return;
         addRow(txt, dayIdx);
@@ -1130,22 +1119,12 @@ function parseTimetableSheet(sheet, options){
             }
           }
         }
-        // Secondary (Year 7–11): gender-split groups sharing the same time slot.
+        // Secondary (Year 7–11): one teaching group per teacher, named after the
+        // teacher ("8 BCH (4) · Alan"), so the same group keeps its name every day.
         // A primary class with two adults (e.g. "Redha + AT") stays one class.
         const leadYear = parseInt((className.match(/^\d{1,2}/)||['0'])[0], 10);
         if(options.secondarySplit && !(leadYear>=1 && leadYear<=6)){
-          const boysCount = Math.ceil(teacherList.length/2);
-          const girlsCount = teacherList.length - boysCount;
-          teacherList.forEach((teacher,i)=>{
-            let groupName;
-            if(i<boysCount){
-              groupName = className + (boysCount>1 ? ` boys${i+1}` : ' boys');
-            } else {
-              const gi = i-boysCount+1;
-              groupName = className + (girlsCount>1 ? ` girls${gi}` : ' girls');
-            }
-            push({day: dayIdx, start, end, className: groupName, teacher});
-          });
+          teacherList.forEach(teacher=>push({day: dayIdx, start, end, className: `${className} · ${teacher}`, teacher}));
           return;
         }
         // Neither rule applies / both off: keep as one combined class with all teachers listed.
@@ -2731,8 +2710,8 @@ async function runGenerator(){
         const ygId = cls.year_group_id;
         if(!ygId){ continue; }
         // Pick the first sport in the rotation that still has a free
-        // facility at this exact slot. Sibling sub-groups (boys1/boys2/
-        // girls1/girls2) therefore spread across the selected sports —
+        // facility at this exact slot. Sibling groups of one block (one per
+        // teacher) therefore spread across the selected sports —
         // e.g. two groups fill Field 1 & 2 for Football, the next two
         // fall through to Track 1 & 2 for Athletics — instead of all
         // four fighting over one sport's facilities.
