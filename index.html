@@ -3,10 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<!-- BUILD: v46-academic-calendar-pdf-import -->
+<!-- BUILD: v51-swim-terms-secondary -->
 <title>PE Programme Planner</title>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<!-- xlsx-js-style = SheetJS 0.18.5 plus cell colours, needed for the orange/blue staff timetables -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
@@ -99,6 +99,7 @@ tr:last-child td{border-bottom:none;}
 .status-conflict{background:var(--danger-dim);color:var(--danger);}
 .status-generated{background:var(--court-dim);color:var(--court);}
 .status-manual{background:#fdf1de;color:var(--gold);}
+.status-swim{background:#dbe8f7;color:#1f4e79;}
 
 /* calendar grid */
 .cal-wrap{overflow-x:auto;}
@@ -112,21 +113,6 @@ tr:last-child td{border-bottom:none;}
 .legend span{display:inline-flex;align-items:center;gap:5px;}
 .legend i{width:11px;height:11px;border-radius:3px;display:inline-block;}
 
-/* login */
-.login-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;background:
-  radial-gradient(circle at 20% 20%, rgba(47,109,94,.10), transparent 45%),
-  radial-gradient(circle at 85% 75%, rgba(199,106,62,.10), transparent 45%), var(--paper);}
-.login-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:36px 34px;width:380px;}
-.login-card .brand{margin-bottom:26px;color:var(--ink);}
-.login-card .brand .name b{font-size:19px;}
-.login-card .brand .name span{color:var(--muted);}
-.login-tabs{display:flex;gap:0;margin-bottom:18px;border-bottom:1px solid var(--line);}
-.login-tabs button{flex:1;padding:9px 0;background:none;border:none;font-size:13px;color:var(--muted);border-bottom:2px solid transparent;font-family:"IBM Plex Mono",monospace;text-transform:uppercase;letter-spacing:.5px;}
-.login-tabs button.active{color:var(--court);border-bottom-color:var(--court);}
-.login-card .field{margin-bottom:12px;}
-#authMsg{font-size:12.5px;margin-top:10px;min-height:16px;}
-#authMsg.err{color:var(--danger);}
-#authMsg.ok{color:var(--court);}
 .loading-screen{min-height:100vh;display:flex;align-items:center;justify-content:center;color:var(--muted);font-family:"IBM Plex Mono",monospace;font-size:13px;}
 
 .global-overlay{position:fixed;inset:0;background:rgba(28,35,33,.72);display:none;align-items:center;justify-content:center;z-index:9999;}
@@ -148,12 +134,50 @@ tr:last-child td{border-bottom:none;}
 .stat .n{font-size:26px;font-family:"IBM Plex Mono",monospace;color:var(--court);}
 .stat .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;font-family:"IBM Plex Mono",monospace;}
 
+/* ---------- tutorial ---------- */
+.tut-overlay{position:fixed;inset:0;z-index:9000;background:rgba(28,35,33,.72);display:flex;align-items:center;justify-content:center;padding:16px;}
+.tut-overlay[hidden]{display:none;}
+.tut-dialog{background:var(--panel);border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.35);width:min(1080px,100%);height:min(860px,100%);display:flex;flex-direction:column;overflow:hidden;}
+.tut-top{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 12px 22px;flex:none;}
+.tut-label{font-family:"IBM Plex Mono",monospace;font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);}
+.tut-close{background:none;border:1px solid var(--line);border-radius:7px;width:32px;height:32px;font-size:14px;color:var(--ink);}
+.tut-close:hover{border-color:var(--ink);}
+.tut-viewport{flex:1 1 auto;min-height:0;overflow:hidden;touch-action:pan-y;user-select:none;-webkit-user-select:none;}
+.tut-track{display:flex;height:100%;transition:transform .35s cubic-bezier(.2,.7,.2,1);}
+.tut-track.dragging{transition:none;}
+/* pan-y again here: each slide scrolls, so it's the element whose touch-action decides whether a sideways swipe reaches our handlers */
+.tut-slide{flex:0 0 100%;min-width:0;display:flex;flex-direction:column;gap:16px;padding:0 22px 4px;overflow-y:auto;touch-action:pan-y;}
+.tut-shot{flex:1 1 auto;min-height:150px;}
+.tut-shot a{display:flex;align-items:center;justify-content:center;width:100%;height:100%;cursor:zoom-in;}
+.tut-shot img{display:block;max-width:100%;max-height:100%;border:1px solid var(--line);border-radius:8px;box-shadow:0 2px 12px rgba(28,35,33,.12);background:var(--paper);}
+.tut-text{flex:none;max-width:78ch;}
+.tut-step{font-family:"IBM Plex Mono",monospace;font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--court);margin-bottom:4px;}
+.tut-text h2{font-size:22px;margin-bottom:6px;}
+.tut-text p{margin:0;font-size:14.5px;line-height:1.55;color:#3a4340;}
+.tut-text .btn{margin-top:12px;}
+.tut-foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 22px 18px;border-top:1px solid var(--line);margin-top:14px;}
+.tut-foot .btn{min-width:96px;}
+.tut-dots{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;}
+.tut-dots button{width:9px;height:9px;border-radius:5px;border:none;padding:0;background:var(--line);transition:width .2s;}
+.tut-dots button:hover{background:var(--muted);}
+.tut-dots button.on{background:var(--court);width:22px;}
+.tut-link{background:none;border:none;padding:0;color:var(--court);font-size:13px;text-decoration:underline;text-underline-offset:3px;}
+@media(max-width:640px){
+  .tut-overlay{padding:10px;}
+  .tut-slide{padding:0 16px 4px;}
+  .tut-shot{flex:none;min-height:0;}
+  .tut-dots{display:none;}
+  .tut-text h2{font-size:19px;}
+  .tut-foot{padding:12px 16px 14px;}
+}
+@media(prefers-reduced-motion:reduce){.tut-track,.tut-dots button{transition:none;}}
+
 /* ---------- print ---------- */
 @media print{
   @page{ size: A4 landscape; margin: 10mm; }
   html,body{background:#fff;}
   /* chrome that shouldn't appear on paper */
-  .sidebar, .toolbar, .global-overlay, #loginScreen, #loading,
+  .sidebar, .toolbar, .global-overlay, .tut-overlay, #loading,
   .btn, button, select, input, .hint, .legend, #schoolSwitcher{ display:none !important; }
   #app{ display:block !important; grid-template-columns:none !important; }
   .main{ padding:0 !important; overflow:visible !important; }
@@ -174,6 +198,7 @@ tr:last-child td{border-bottom:none;}
   .status-manual{ background:#fdf1de !important; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
   .status-conflict{ background:#fbe4de !important; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
   .status-occupied{ background:#e6efec !important; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  .status-swim{ background:#dbe8f7 !important; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
   .print-header{ display:block !important; margin-bottom:4mm; font-size:12px; }
 }
 .print-header{ display:none; }
@@ -185,26 +210,8 @@ tr:last-child td{border-bottom:none;}
 
 <div id="globalOverlay" class="global-overlay"><div class="box"><div class="spinner"></div><div class="msg" id="globalOverlayMsg">Working…</div></div></div>
 
-<!-- ===================== LOGIN ===================== -->
-<div id="loginScreen" class="login-wrap" style="display:none;">
-  <div class="login-card">
-    <div class="brand">
-      <div class="mark"></div>
-      <div class="name"><b>PE Programme Planner</b><span>SCHOOL SIGN IN</span></div>
-    </div>
-    <div class="login-tabs">
-      <button id="tabLogin" class="active" onclick="setAuthTab('login')">Log in</button>
-      <button id="tabSignup" onclick="setAuthTab('signup')">Create account</button>
-      <button id="tabReset" onclick="setAuthTab('reset')">Reset</button>
-    </div>
-    <form id="authForm" onsubmit="return handleAuthSubmit(event)">
-      <div class="field"><label>Email</label><input type="email" id="authEmail" required></div>
-      <div class="field" id="pwField"><label>Password</label><input type="password" id="authPassword" minlength="6"></div>
-      <button class="btn" style="width:100%;margin-top:6px;" type="submit" id="authSubmitBtn">Log in</button>
-    </form>
-    <div id="authMsg"></div>
-  </div>
-</div>
+<!-- filled in by buildTutorial() the first time it opens -->
+<div id="tutorial" class="tut-overlay" hidden></div>
 
 <!-- ===================== APP ===================== -->
 <div id="app">
@@ -222,13 +229,15 @@ tr:last-child td{border-bottom:none;}
     <button class="navbtn" data-page="facilities" onclick="goPage('facilities')"><span class="num">03</span>Facilities</button>
     <button class="navbtn" data-page="periods" onclick="goPage('periods')"><span class="num">04</span>Periods &amp; dates</button>
     <button class="navbtn" data-page="programme-setup" onclick="goPage('programme-setup')"><span class="num">05</span>Programme setup</button>
+    <button class="navbtn" data-page="swimming" onclick="goPage('swimming')"><span class="num">05b</span>Swimming</button>
     <button class="navbtn" data-page="generator" onclick="goPage('generator')"><span class="num">06</span>Generator</button>
     <button class="navbtn" data-page="calendar" onclick="goPage('calendar')"><span class="num">07</span>Calendar / grid</button>
     <button class="navbtn" data-page="export" onclick="goPage('export')"><span class="num">08</span>Export / print</button>
     <button class="navbtn" data-page="settings" onclick="goPage('settings')"><span class="num">09</span>Settings</button>
+    <button class="navbtn" onclick="openTutorial()"><span class="num">?</span>Tutorial</button>
     <div class="sidebar-foot">
-      <div id="userEmailTag" class="mono"></div>
-      <button onclick="logout()">Log out</button>
+      <div>Saved in this browser.</div>
+      <button onclick="goPage('settings')">Back up or move your data</button>
     </div>
   </div>
   <div class="main" id="main"></div>
@@ -236,18 +245,164 @@ tr:last-child td{border-bottom:none;}
 
 <script>
 /* =========================================================
-   CONFIG — your Supabase project
+   LOCAL DATABASE: no account, no login. Everything is saved in
+   this browser (IndexedDB). `sb` answers the same calls the app
+   used to send to Supabase (from().select/insert/update/upsert/
+   delete with eq/neq/in/order/range/limit/single, plus storage
+   for saved uploads), so the rest of the app is unchanged.
+   Settings → "Your data" downloads / restores a backup file.
    ========================================================= */
-const SUPABASE_URL = "https://mihsgxvwddjfmwxyfzia.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_M7zTAWdwjuk-FV9N2hbM_g_0VJOUUmY";
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-const SITE_URL = "https://mrleo-pe.github.io/Programmation-planner/";
+const TABLES = ['schools','year_groups','classes','pe_sessions','sports','facilities','sport_facilities','periods','unavailable_dates','year_group_sports','programme_entries','import_batches','uploaded_files'];
+// foreign key column → parent table. Deleting a parent deletes its children,
+// except the links in SET_NULL, which are just cleared.
+const FK = {school_id:'schools', year_group_id:'year_groups', class_id:'classes', session_id:'pe_sessions', sport_id:'sports', facility_id:'facilities', period_id:'periods', import_batch_id:'import_batches'};
+const SET_NULL = new Set(['classes.year_group_id','pe_sessions.import_batch_id','unavailable_dates.period_id','programme_entries.facility_id']);
+
+let IDB = null;
+function idbDo(mode, fn){
+  IDB = IDB || new Promise((ok, bad)=>{
+    const r = indexedDB.open('pe-programme-planner', 1);
+    r.onupgradeneeded = ()=>r.result.createObjectStore('kv');
+    r.onsuccess = ()=>ok(r.result);
+    r.onerror = ()=>bad(r.error);
+  });
+  return IDB.then(db=>new Promise((ok, bad)=>{
+    const tx = db.transaction('kv', mode);
+    const req = fn(tx.objectStore('kv'));
+    tx.oncomplete = ()=>ok(req.result);
+    tx.onerror = tx.onabort = ()=>bad(tx.error || new Error('The browser refused to save.'));
+  }));
+}
+const idbGet = k=>idbDo('readonly', s=>s.get(k));
+const idbPut = (k, v)=>idbDo('readwrite', s=>s.put(v, k));
+const idbDel = k=>idbDo('readwrite', s=>s.delete(k));
+
+let LDB = null; // {table: [rows]}: the whole database, kept in memory and saved after every change
+async function localDb(){
+  if(!LDB){
+    const saved = (await idbGet('db')) || {};
+    TABLES.forEach(t=>{ if(!Array.isArray(saved[t])) saved[t] = []; });
+    LDB = saved;
+  }
+  return LDB;
+}
+async function saveLocalDb(){
+  try{ await idbPut('db', LDB); }
+  catch(err){ LDB = null; throw err; } // re-read from disk next time, so memory never runs ahead of what is saved
+}
+
+function removeRows(db, table, rows){
+  if(!rows.length) return;
+  const ids = new Set(rows.map(r=>r.id));
+  db[table] = db[table].filter(r=>!ids.has(r.id));
+  Object.entries(FK).filter(([, parent])=>parent===table).forEach(([col])=>{
+    TABLES.forEach(t=>{
+      const kids = db[t].filter(r=>ids.has(r[col]));
+      if(SET_NULL.has(t+'.'+col)) kids.forEach(r=>{ r[col] = null; });
+      else removeRows(db, t, kids);
+    });
+  });
+}
+
+async function runLocal(table, q){
+  try{
+    const db = await localDb();
+    if(!db[table]) throw new Error('Unknown table '+table);
+    const match = r=>q.filters.every(f=>f(r));
+    let out;
+    if(q.op==='select'){
+      out = db[table].filter(match);
+      if(q.ord.length) out.sort((a,b)=>{
+        for(const [c, dir] of q.ord){ const x = a[c] ?? '', y = b[c] ?? ''; if(x<y) return -dir; if(x>y) return dir; }
+        return 0;
+      });
+      out = out.slice(q.from, q.to+1);
+    } else {
+      const now = new Date().toISOString();
+      if(q.op==='insert' || q.op==='upsert'){
+        out = q.rows.map(r=>{
+          const old = q.op==='upsert' && r.id && db[table].find(x=>x.id===r.id);
+          if(old) return Object.assign(old, r);
+          const row = {id: crypto.randomUUID(), created_at: now, ...r};
+          if(table==='uploaded_files' && !row.uploaded_at) row.uploaded_at = now;
+          db[table].push(row);
+          return row;
+        });
+      } else if(q.op==='update'){
+        out = db[table].filter(match);
+        out.forEach(r=>Object.assign(r, q.patch));
+      } else {
+        out = db[table].filter(match);
+        removeRows(db, table, out);
+      }
+      await saveLocalDb();
+    }
+    out = structuredClone(out); // callers get copies, so only a save can change the database
+    if(q.one) return out.length===1 ? {data: out[0], error: null} : {data: null, error: {message: 'Expected one row, found '+out.length}};
+    return {data: out, error: null};
+  }catch(err){
+    return {data: null, error: {message: err.message || String(err)}};
+  }
+}
+
+function localQuery(table){
+  const q = {op:'select', filters:[], ord:[], from:0, to:Infinity, one:false};
+  const b = {
+    select(){ return b; },
+    insert(rows){ q.op = 'insert'; q.rows = [].concat(rows); return b; },
+    upsert(rows){ q.op = 'upsert'; q.rows = [].concat(rows); return b; },
+    update(patch){ q.op = 'update'; q.patch = patch; return b; },
+    delete(){ q.op = 'delete'; return b; },
+    eq(c, v){ q.filters.push(r=>r[c]===v); return b; },
+    neq(c, v){ q.filters.push(r=>r[c]!=null && r[c]!==v); return b; }, // as in SQL: an empty value is never "not equal"
+    in(c, vs){ q.filters.push(r=>vs.includes(r[c])); return b; },
+    order(c, o={}){ q.ord.push([c, o.ascending===false ? -1 : 1]); return b; },
+    range(a, z){ q.from = a; q.to = z; return b; },
+    limit(n){ q.to = q.from+n-1; return b; },
+    single(){ q.one = true; return b; },
+    then(ok, bad){ return runLocal(table, q).then(ok, bad); }
+  };
+  return b;
+}
+
+// shortcut: deleting a whole school leaves its saved upload copies in storage; harmless, clean up if storage ever gets tight.
+const fileStore = {from(){ return {
+  async upload(path, bytes){ try{ await idbPut('file:'+path, bytes); return {error: null}; }catch(err){ return {error: {message: err.message}}; } },
+  async download(path){
+    const v = await idbGet('file:'+path).catch(()=>null);
+    return v ? {data: new Blob([v]), error: null} : {data: null, error: {message: 'That file is not saved in this browser.'}};
+  },
+  async remove(paths){ await Promise.all(paths.map(p=>idbDel('file:'+p).catch(()=>{}))); return {error: null}; }
+}; }};
+
+const sb = {from: localQuery, storage: fileStore};
+
+async function downloadBackup(){
+  const db = await localDb();
+  const blob = new Blob([JSON.stringify({app: 'pe-programme-planner', saved_at: new Date().toISOString(), db})], {type: 'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'PE-planner-backup-' + isoDay(new Date()) + '.json';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+}
+async function restoreBackup(input){
+  const file = input.files[0];
+  input.value = '';
+  if(!file) return;
+  let parsed = null;
+  try{ parsed = JSON.parse(await file.text()); }catch(e){}
+  if(!parsed || !parsed.db || !Array.isArray(parsed.db.schools)){ alert('That file is not a PE planner backup.'); return; }
+  if(!confirm(`Replace everything saved in this browser with the backup from ${String(parsed.saved_at||'an unknown date').slice(0,10)}?\n\nWhat is here now will be lost. Download a backup first if you want to keep it.`)) return;
+  TABLES.forEach(t=>{ parsed.db[t] = Array.isArray(parsed.db[t]) ? parsed.db[t].filter(r=>r && typeof r==='object' && typeof r.id==='string') : []; });
+  try{ await idbPut('db', parsed.db); }catch(err){ alert('Could not restore: ' + err.message); return; }
+  location.reload();
+}
 
 const DAYS = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
 
 /* in-memory cache of the current school's data */
 let STATE = {
-  session: null,
   schools: [], currentSchoolId: null,
   school: null,
   yearGroups: [], classes: [], sessions: [],
@@ -259,94 +414,17 @@ let currentPage = 'dashboard';
 let currentPeriodFilter = null;
 
 /* ---------------------------------------------------------
-   AUTH
-   --------------------------------------------------------- */
-let authTab = 'login';
-function setAuthTab(tab){
-  authTab = tab;
-  ['tabLogin','tabSignup','tabReset'].forEach(id=>document.getElementById(id).classList.remove('active'));
-  document.getElementById(tab==='login'?'tabLogin':tab==='signup'?'tabSignup':'tabReset').classList.add('active');
-  document.getElementById('authSubmitBtn').textContent = tab==='login'?'Log in':tab==='signup'?'Create account':'Send reset email';
-  document.getElementById('pwField').style.display = tab==='reset' ? 'none' : 'flex';
-  document.getElementById('authMsg').textContent='';
-}
-
-async function handleAuthSubmit(e){
-  e.preventDefault();
-  const email = document.getElementById('authEmail').value.trim();
-  const password = document.getElementById('authPassword').value;
-  const msg = document.getElementById('authMsg');
-  msg.className=''; msg.textContent='working…';
-  try{
-    if(authTab==='login'){
-      const {error} = await sb.auth.signInWithPassword({email, password});
-      if(error) throw error;
-      const {data:{session}} = await sb.auth.getSession();
-      STATE.session = session;
-      document.getElementById('loginScreen').style.display='none';
-      document.getElementById('userEmailTag').textContent = session.user.email;
-      document.getElementById('app').classList.add('ready');
-      await loadSchools();
-      if(STATE.schools.length===0){
-        renderNoSchools();
-      } else {
-        pickCurrentSchool();
-        await loadAll();
-        goPage('dashboard');
-      }
-      booted = true;
-      return false;
-    } else if(authTab==='signup'){
-      const {error} = await sb.auth.signUp({email, password, options:{emailRedirectTo: SITE_URL}});
-      if(error) throw error;
-      msg.className='ok';
-      msg.textContent='Account created. Check your inbox to confirm, then log in.';
-      return;
-    } else {
-      const {error} = await sb.auth.resetPasswordForEmail(email, {redirectTo: SITE_URL});
-      if(error) throw error;
-      msg.className='ok';
-      msg.textContent='Password reset email sent.';
-      return;
-    }
-    msg.textContent='';
-  }catch(err){
-    msg.className='err';
-    msg.textContent = err.message || 'Something went wrong.';
-  }
-  return false;
-}
-
-async function logout(){
-  await sb.auth.signOut();
-  location.reload();
-}
-
-/* ---------------------------------------------------------
-   BOOT
+   BOOT: no login, open straight onto the saved data
    --------------------------------------------------------- */
 async function boot(){
-  const {data:{session}} = await sb.auth.getSession();
-  STATE.session = session;
   document.getElementById('loading').style.display='none';
-  if(!session){
-    document.getElementById('loginScreen').style.display='flex';
-    booted = true;
-    return;
-  }
-  document.getElementById('userEmailTag').textContent = session.user.email;
+  try{ navigator.storage && navigator.storage.persist && navigator.storage.persist(); }catch(e){} // ask the browser not to clear our data
   await loadSchools();
-  if(STATE.schools.length===0){
-    document.getElementById('app').classList.add('ready');
-    renderNoSchools();
-    booted = true;
-    return;
-  }
+  document.getElementById('app').classList.add('ready');
+  if(STATE.schools.length===0){ renderNoSchools(); return; }
   pickCurrentSchool();
   await loadAll();
-  document.getElementById('app').classList.add('ready');
   goPage('dashboard');
-  booted = true;
 }
 
 function renderNoSchools(){
@@ -355,11 +433,16 @@ function renderNoSchools(){
   const box = document.getElementById('schoolSwitcher');
   if(box) box.innerHTML='';
   const m = document.getElementById('main');
-  m.appendChild(el(head('Welcome','Create your first school', 'Your account can hold several schools later — start with one.')));
+  m.appendChild(el(head('Welcome','Create your first school', 'You can add more schools later — start with one.')));
   const panel = el(`<div class="panel"><h3>New school</h3>
     <div class="field" style="max-width:320px;"><label>School name</label><input type="text" id="firstSchoolName" placeholder="e.g. Greenfield International School"></div>
     <button class="btn" style="margin-top:12px;" onclick="createFirstSchool()">Create school</button></div>`);
   m.appendChild(panel);
+  m.appendChild(el(`<p class="hint">Not sure where to start? <button class="tut-link" onclick="openTutorial(0)">Take the step-by-step tutorial</button></p>`));
+  // a first visit gets the tour once, automatically
+  let seen = true;
+  try{ seen = !!localStorage.getItem('pe_tutorial_seen'); }catch(e){}
+  if(!seen) openTutorial(0);
 }
 async function createFirstSchool(){
   const name = document.getElementById('firstSchoolName').value.trim();
@@ -367,23 +450,14 @@ async function createFirstSchool(){
   if(s){ goPage('dashboard'); }
 }
 
-let booted = false;
-sb.auth.onAuthStateChange((event, session)=>{
-  if(!booted) return; // ignore events fired during initial getSession()
-  if(event==='SIGNED_IN' && (!STATE.session || STATE.session.user.id!==session.user.id)){
-    location.reload();
-  }
-  if(event==='SIGNED_OUT'){ location.reload(); }
-});
-
-/* A user account can own several schools. STATE.schools holds the
+/* The planner can hold several schools. STATE.schools holds the
    list; STATE.currentSchoolId (persisted in localStorage) picks which
    one's data is loaded into the rest of STATE. */
 async function loadSchools(){
   const {data, error} = await sb.from('schools').select('*').order('created_at');
   if(error){
     console.error('loadSchools failed:', error);
-    alert('Could not load your schools from Supabase:\n' + error.message + '\n\nThis usually means the database schema needs the fix_schools.sql patch applied.');
+    alert('Could not load your schools from this browser\'s storage:\n' + error.message);
     STATE.schools = [];
     return STATE.schools;
   }
@@ -406,10 +480,10 @@ async function switchSchool(id){
 }
 
 async function createSchool(name){
-  const {data, error} = await sb.from('schools').insert({owner_id: STATE.session.user.id, name: name||''}).select().single();
+  const {data, error} = await sb.from('schools').insert({name: name||''}).select().single();
   if(error){
     console.error('createSchool failed:', error);
-    alert('Could not create the school:\n' + error.message + '\n\nThis usually means the database schema needs the fix_schools.sql patch applied.');
+    alert('Could not create the school:\n' + error.message);
     return null;
   }
   await loadSchools();
@@ -460,7 +534,7 @@ async function loadAll(){
   const failed = Object.entries(results).filter(([k,v])=>v.error);
   if(failed.length){
     console.error('loadAll: some queries failed', failed);
-    alert('Could not load some data from Supabase:\n' + failed.map(([k,v])=>`${k}: ${v.error.message}`).join('\n') + '\n\nShowing whatever loaded successfully; anything that failed keeps its previous value instead of being cleared.');
+    alert('Could not load some saved data:\n' + failed.map(([k,v])=>`${k}: ${v.error.message}`).join('\n') + '\n\nShowing whatever loaded successfully; anything that failed keeps its previous value instead of being cleared.');
   }
   // Only overwrite state for queries that actually succeeded — a failed
   // query must never silently wipe out data that was already loaded.
@@ -525,6 +599,7 @@ function render(){
     facilities: renderFacilities,
     periods: renderPeriods,
     'programme-setup': renderProgrammeSetup,
+    swimming: renderSwimming,
     generator: renderGenerator,
     calendar: renderCalendar,
     export: renderExport,
@@ -551,6 +626,9 @@ function head(eyebrow,title,sub){
 function el(html){ const t=document.createElement('template'); t.innerHTML=html.trim(); return t.content.firstElementChild || t.content.firstChild; }
 function esc(s){ return (s??'').toString().replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function byId(arr,id){ return arr.find(x=>x.id===id); }
+/* "YYYY-MM-DD" of a local date. toISOString() converts to UTC first, which
+   east of UTC (Brunei, France…) turns local midnight into the day before. */
+function isoDay(d){ return calIso(d.getFullYear(), d.getMonth()+1, d.getDate()); }
 
 /* How many teaching weeks a term actually spans, based on its dates.
    Counts calendar weeks from the start date through the end date, then
@@ -577,14 +655,14 @@ function weeksInPeriod(period){
       const day = new Date(start);
       day.setDate(start.getDate() + w*7 + d);
       if(day > end) break;
-      if(!unavailable.has(day.toISOString().slice(0,10))){ anyDayFree = true; break; }
+      if(!unavailable.has(isoDay(day))){ anyDayFree = true; break; }
     }
     if(anyDayFree) usable++;
   }
   return usable;
 }
 
-/* Supabase caps a single select at 1000 rows. Programme entries easily
+/* Reads in pages of 1000 rows (a leftover from the online database; harmless locally). Programme entries easily
    exceed that over a full term, so page through until everything is loaded
    — otherwise the app silently works with a partial picture. */
 async function fetchAllRows(buildQuery){
@@ -652,6 +730,7 @@ function renderDashboard(){
     ['Sports & facilities', STATE.sports.length>0 && STATE.facilities.length>0, 'sports'],
     ['Periods & unavailable dates', STATE.periods.length>0, 'periods'],
     ['Year-group programme choices', STATE.ygSports.length>0, 'programme-setup'],
+    ['Primary swimming (per term)', STATE.entries.some(e=>e.status==='manual' && isSwimEntry(e)), 'swimming'],
     ['Programme generated', STATE.entries.length>0, 'generator'],
   ];
   const panel = el(`<div class="panel"><h3>Setup checklist</h3><table><tbody></tbody></table></div>`);
@@ -1390,17 +1469,18 @@ function renderClasses(){
       <div class="field"><label>Year group</label><select id="newClassYG"><option value="">— none —</option>${ygOptions}</select></div>
       <button class="btn" style="align-self:flex-end;" onclick="addClass()">Add class</button>
     </div>
-    <table><thead><tr><th>Class</th><th>Year group</th><th>Weekly sessions</th><th></th></tr></thead><tbody id="clsBody"></tbody></table>
+    <table><thead><tr><th>Class</th><th>Pupils</th><th>Year group</th><th>Weekly sessions</th><th></th></tr></thead><tbody id="clsBody"></tbody></table>
   </div>`);
   m.appendChild(clsPanel);
   const clsBody = clsPanel.querySelector('#clsBody');
-  if(STATE.classes.length===0){ clsBody.appendChild(el(`<tr><td colspan="4" class="empty">No classes yet — add one above.</td></tr>`)); }
+  if(STATE.classes.length===0){ clsBody.appendChild(el(`<tr><td colspan="5" class="empty">No classes yet — add one above.</td></tr>`)); }
   STATE.classes.forEach(c=>{
     const yg = byId(STATE.yearGroups, c.year_group_id);
     const sessions = STATE.sessions.filter(s=>s.class_id===c.id).sort((a,b)=>a.day_of_week-b.day_of_week || a.start_time.localeCompare(b.start_time));
     const sessHtml = sessions.map(s=>`<span class="pill" style="${s.teacher?'':'background:#fdf1de;color:var(--gold);'}">${DAYS[s.day_of_week].slice(0,3)} ${s.start_time.slice(0,5)}–${s.end_time.slice(0,5)} · <span style="cursor:pointer;text-decoration:underline dotted;" title="Click to set the teacher" onclick="promptSessionTeacher('${s.id}')">${s.teacher?esc(s.teacher):'set teacher'}</span> <button onclick="deleteRow('pe_sessions','${s.id}')">✕</button></span>`).join('') || '<span class="hint">none</span>';
     clsBody.appendChild(el(`<tr>
       <td><b>${esc(c.name)}</b></td>
+      <td><input type="number" min="1" max="99" value="${c.pupils||''}" placeholder="?" aria-label="Pupils in ${esc(c.name)}" style="width:64px;" onchange="setClassPupils('${c.id}', this.value)"></td>
       <td>${yg?esc(yg.name):'<span class="hint">—</span>'}</td>
       <td>${sessHtml}
         <div class="row" style="margin-top:8px;">
@@ -1428,6 +1508,14 @@ async function addClass(){
   if(!name) return;
   if(!await dbWrite(sb.from('classes').insert({school_id: STATE.currentSchoolId, name, year_group_id: ygId}), 'add class')) return;
   await loadAll(); render();
+}
+/* Pupil numbers let small classes share a pool period (Swimming page). Saved without re-rendering so you can tab down the list. */
+async function setClassPupils(classId, value){
+  const n = parseInt(value, 10);
+  const pupils = n > 0 && n < 100 ? n : null;
+  if(!await dbWrite(sb.from('classes').update({pupils}).eq('id', classId), 'set pupil number')) return;
+  const c = byId(STATE.classes, classId);
+  if(c) c.pupils = pupils;
 }
 async function promptSessionTeacher(sessionId){
   const s = byId(STATE.sessions, sessionId);
@@ -1583,7 +1671,7 @@ function parseAcademicCalendarText(text){
     if(i < terms.length-1){
       const next = new Date(terms[i+1].start+'T00:00:00');
       next.setDate(next.getDate()-1);
-      t.end = next.toISOString().slice(0,10);
+      t.end = isoDay(next);
       t.endInferred = true;
     } else {
       t.end = '';
@@ -1974,13 +2062,425 @@ async function toggleYgSport(ygId, sportId, btn){
 }
 
 /* ---------------------------------------------------------
+   SWIMMING (primary, per term)
+   Each primary class swims in one of its weekly sessions for a whole
+   term. A choice is saved as "manual" programme entries (Swimming, Pool)
+   on every teaching date of that session, so the generator keeps them,
+   counts the pool as busy and fills only the other sessions with PE.
+   --------------------------------------------------------- */
+const SWIM_POOL_CAP = 20; // weekly pool periods set aside for primary swimming (Gala prep)
+const SWIM_MAX_PUPILS = 30; // classes may share a pool period, only once the 20 periods run out, up to this many pupils in the water
+const SWIM_MAX_TERMS = 2; // a primary class swims at least 1 term a year, 2 if there's room, never more
+const SECONDARY_SWIM_YEARS = [7, 9]; // secondary year groups that get the pool periods primary leaves
+
+function isSwimEntry(e){ const sp = byId(STATE.sports, e.sport_id); return !!sp && /swim/i.test(sp.name); }
+function swimSport(){ return STATE.sports.find(s=>/swim/i.test(s.name)); }
+function poolFacility(){ return STATE.facilities.find(f=>/pool/i.test(f.name)); }
+
+/* Year number from the class's year group ("Year 5") or its own name ("5S"); 0 when neither has one. */
+function yearNumOf(cls){
+  const yg = byId(STATE.yearGroups, cls.year_group_id);
+  const m = (yg && yg.name.match(/\d{1,2}/)) || (cls.name||'').match(/\d{1,2}/);
+  return m ? parseInt(m[0],10) : 0;
+}
+function sameSlot(a,b){ return a.day_of_week===b.day_of_week && a.start_time<b.end_time && b.start_time<a.end_time; }
+/* Pupil number typed on the Classes page; null when unknown. */
+function pupilsOf(classId){ const c = byId(STATE.classes, classId); return c && c.pupils > 0 ? c.pupils : null; }
+/* Pool periods a set of swim sessions uses: classes sharing a period count once. */
+function poolPeriodsUsed(sessions){ return sessions.filter((s,i)=>!sessions.slice(0,i).some(b=>sameSlot(b,s))).length; }
+/* Can class `cid` join the classes already in the pool then? Only when every size is known and the total fits. */
+function canShare(cid, otherIds, sizeOf, maxPupils){
+  const sizes = [cid, ...otherIds].map(sizeOf);
+  return otherIds.length>0 && sizes.every(n=>n>0) && sizes.reduce((a,b)=>a+b, 0) <= maxPupils;
+}
+function isPrimaryClass(c){ const y = yearNumOf(c); return y>=1 && y<=6; }
+function isSecondarySwimClass(c){ const y = yearNumOf(c); return y>=SECONDARY_SWIM_YEARS[0] && y<=SECONDARY_SWIM_YEARS[1]; }
+/* Primary classes, youngest first: the order they get the pool in. */
+function primaryClasses(){
+  return STATE.classes.filter(isPrimaryClass)
+    .sort((a,b)=>yearNumOf(a)-yearNumOf(b) || naturalCollator.compare(a.name,b.name));
+}
+/* Pupils of a primary class; secondary groups never share the pool with primary. */
+function primaryPupils(classId){ const c = byId(STATE.classes, classId); return c && isPrimaryClass(c) ? pupilsOf(classId) : null; }
+function sessionsOfClass(classId){
+  return STATE.sessions.filter(s=>s.class_id===classId)
+    .sort((a,b)=>a.day_of_week-b.day_of_week || a.start_time.localeCompare(b.start_time));
+}
+/* The term's teaching dates for one weekly session — same rules as the generator. */
+function sessionDatesInPeriod(sess, period){
+  const off = new Set(STATE.unavailable.filter(u=>!u.period_id || u.period_id===period.id).map(u=>u.date));
+  return dateRange(period.start_date, period.end_date).filter(d=>{
+    if(off.has(d)) return false;
+    const dow = new Date(d+'T00:00:00').getDay();
+    return (dow===0?6:dow-1)===sess.day_of_week;
+  });
+}
+/* class id -> the session id it swims in this term */
+function swimPicks(periodId){
+  const out = {};
+  STATE.entries.forEach(e=>{ if(e.period_id===periodId && e.status==='manual' && isSwimEntry(e)) out[e.class_id] = e.session_id; });
+  return out;
+}
+/* class id -> swimming lessons it had in the terms before this one */
+function swimHistory(period){
+  const earlier = new Set(STATE.periods.filter(p=>p.start_date < period.start_date).map(p=>p.id));
+  const out = {};
+  STATE.entries.forEach(e=>{ if(earlier.has(e.period_id) && isSwimEntry(e)) out[e.class_id] = (out[e.class_id]||0)+1; });
+  return out;
+}
+
+/* class id -> how many earlier terms it swam in (the 2-term limit counts these) */
+function swimTerms(period){
+  const earlier = new Set(STATE.periods.filter(p=>p.start_date < period.start_date).map(p=>p.id));
+  const seen = {};
+  STATE.entries.forEach(e=>{ if(earlier.has(e.period_id) && isSwimEntry(e)) (seen[e.class_id] ||= new Set()).add(e.period_id); });
+  return Object.fromEntries(Object.entries(seen).map(([cid, terms])=>[cid, terms.size]));
+}
+/* class id -> the session it swam in during its latest earlier term */
+function lastSwimSession(period){
+  const out = {}, since = {};
+  STATE.entries.forEach(e=>{
+    const p = byId(STATE.periods, e.period_id);
+    if(!p || p.start_date >= period.start_date || !isSwimEntry(e) || since[e.class_id] > p.start_date) return;
+    since[e.class_id] = p.start_date; out[e.class_id] = e.session_id;
+  });
+  return out;
+}
+
+/* session id -> its pool period. Sessions that overlap on the same day are one period. */
+function poolPeriodIds(sessions){
+  const ids = new Map();
+  let key = null, day = null, end = '';
+  [...sessions].sort((a,b)=>a.day_of_week-b.day_of_week || a.start_time.localeCompare(b.start_time)).forEach(s=>{
+    if(s.day_of_week!==day || s.start_time>=end){ key = s.day_of_week+'|'+s.start_time; day = s.day_of_week; end = s.end_time; }
+    else if(s.end_time>end) end = s.end_time;
+    ids.set(s.id, key);
+  });
+  return ids;
+}
+
+/* Fills the pool one class per period, up to `cap` periods a week.
+   Classes with the fewest terms of swimming go first, youngest first when
+   tied (Years 1–4 need the practice most); a class that already swam
+   `maxTerms` terms is skipped. A class keeps its earlier swim period
+   (`prefer`) when that is free. When none of a class's periods is free, an
+   earlier class moves to its other period if that makes room, so no class
+   misses out while an arrangement for everyone exists. Classes left over
+   then share a period with others if the pupils fit (sizeOf/maxPupils).
+   Returns {classId: sessionId}. */
+function planSwimming(classes, sessionsOf, taken, {cap, yearOf, termsBefore={}, maxTerms=Infinity, prefer={}, sizeOf=()=>null, maxPupils=0}){
+  const order = classes.filter(c=>(termsBefore[c.id]||0) < maxTerms)
+    .sort((a,b)=>(termsBefore[a.id]||0)-(termsBefore[b.id]||0) || yearOf(a)-yearOf(b) || naturalCollator.compare(a.name,b.name));
+  const options = c=>{ const ss = sessionsOf(c.id); return [...ss.filter(s=>s.id===prefer[c.id]), ...ss.filter(s=>s.id!==prefer[c.id])]; };
+  const sessions = new Map(order.flatMap(c=>sessionsOf(c.id)).map(s=>[s.id, s]));
+  const slotOf = poolPeriodIds([...taken, ...sessions.values()]);
+  const fixed = new Set(taken.map(s=>slotOf.get(s.id)));
+  const classById = new Map(order.map(c=>[c.id, c]));
+  const holder = {}; // pool period -> class swimming there alone
+  const picks = {};
+  const take = (c, s)=>{ holder[slotOf.get(s.id)] = c.id; picks[c.id] = s.id; return true; };
+  // a free period first; otherwise move the class holding one of ours to its other period (augmenting path)
+  const place = (c, seen)=>{
+    const opts = options(c).filter(s=>!fixed.has(slotOf.get(s.id)));
+    const free = opts.find(s=>!holder[slotOf.get(s.id)]);
+    if(free) return take(c, free);
+    return opts.some(s=>{
+      const k = slotOf.get(s.id);
+      if(seen.has(k)) return false;
+      seen.add(k);
+      return place(classById.get(holder[k]), seen) && take(c, s);
+    });
+  };
+  order.forEach(c=>{ if(fixed.size + Object.keys(holder).length < cap) place(c, new Set()); });
+  const busy = [...taken, ...Object.values(picks).map(id=>sessions.get(id))];
+  const book = (c, s)=>{ picks[c.id] = s.id; busy.push(s); };
+  order.filter(c=>!picks[c.id]).forEach(c=>{
+    const s = options(c).find(s=>canShare(c.id, busy.filter(b=>sameSlot(b,s)).map(b=>b.class_id), sizeOf, maxPupils));
+    if(s) book(c, s);
+  });
+  return picks;
+}
+
+function renderSwimming(){
+  const m = document.getElementById('main');
+  m.appendChild(el(head('05b · Pool','Swimming',`Pick the weekly session each primary class swims in, term by term. The pool takes one class per period, with ${SWIM_POOL_CAP} periods a week for primary; once those run out, classes may share a period up to ${SWIM_MAX_PUPILS} pupils. Years ${SECONDARY_SWIM_YEARS[0]}–${SECONDARY_SWIM_YEARS[1]} get the pool periods primary leaves. The generator then gives every other session a PE space.`)));
+  if(STATE.periods.length===0){
+    m.appendChild(el(`<div class="empty">Add your terms first (page 04) — swimming is planned term by term.</div>`));
+    return;
+  }
+  const sw = swimSport(), pool = poolFacility();
+  if(!sw || !pool){
+    m.appendChild(el(`<div class="panel"><h3>Set up the pool</h3>
+      <p class="hint" style="margin-bottom:12px;">Swimming needs a sport with "swim" in its name and a facility with "pool" in its name.</p>
+      <button class="btn" onclick="createSwimBasics()">Create ${sw?'':'"Swimming"'}${!sw&&!pool?' and ':''}${pool?'':'"Pool"'}</button></div>`));
+    return;
+  }
+  if(!byId(STATE.periods, STATE._swimPeriodId)) STATE._swimPeriodId = STATE.periods[0].id;
+  const pid = STATE._swimPeriodId;
+  const period = byId(STATE.periods, pid);
+  const picks = swimPicks(pid);
+  const classes = primaryClasses();
+  const before = swimHistory(period);
+  const used = poolPeriodsUsed(Object.values(picks).map(id=>byId(STATE.sessions, id)).filter(Boolean));
+  const swimming = classes.filter(c=>picks[c.id]).length;
+  const terms = swimTerms(period);
+
+  m.appendChild(el(`<div class="panel"><h3>Term</h3>
+    <div class="row">
+      <div class="field" style="max-width:360px;"><label>Swimming for</label>
+        <select onchange="STATE._swimPeriodId=this.value; render()">
+          ${STATE.periods.map(p=>`<option value="${p.id}" ${p.id===pid?'selected':''}>${esc(p.name)} (${p.start_date} → ${p.end_date})</option>`).join('')}
+        </select></div>
+      <button class="btn" style="align-self:flex-end;" onclick="autoArrangeSwimming()">Auto-arrange the rest</button>
+      <button class="btn secondary" style="align-self:flex-end;" onclick="clearSwimming()" ${used?'':'disabled'}>Clear this term</button>
+    </div>
+    <p class="hint">Auto-arrange keeps every choice already made, then fills free pool periods with the primary classes that have had the fewest terms of swimming, youngest first (Years 1–4 need the practice most), up to ${SWIM_POOL_CAP} a week. A class swims ${SWIM_MAX_TERMS} terms a year at most, in one of its PE periods, and keeps last term's swim period when it's free. When those run out, a class can share a period if both classes have pupil numbers (Classes page) and together they're ${SWIM_MAX_PUPILS} or fewer. Change any class by hand below.</p>
+  </div>`));
+
+  m.appendChild(el(`<div class="stat-row">
+    <div class="stat"><div class="n" style="color:${used>SWIM_POOL_CAP?'var(--danger)':'var(--court)'}">${used} / ${SWIM_POOL_CAP}</div><div class="l">Pool periods a week</div></div>
+    <div class="stat"><div class="n">${swimming} / ${classes.length}</div><div class="l">Primary classes swimming</div></div>
+  </div>`));
+
+  if(STATE._swimDirty===pid){
+    m.appendChild(el(`<div class="conflict-box" style="border-color:var(--gold);background:#fdf1de;color:var(--gold);">
+      <b>Swimming changed for ${esc(period.name)}</b>Run the generator for this term again so the other sessions get their PE spaces around the pool.
+      <div style="margin-top:8px;"><button class="btn small" onclick="goPage('generator')">Open generator →</button></div></div>`));
+  }
+  if(used > SWIM_POOL_CAP){
+    m.appendChild(el(`<div class="conflict-box"><b>${used-SWIM_POOL_CAP} pool period${used-SWIM_POOL_CAP===1?'':'s'} over the limit</b>Only ${SWIM_POOL_CAP} pool periods a week are available for primary and Years ${SECONDARY_SWIM_YEARS[0]}–${SECONDARY_SWIM_YEARS[1]} together. Set some classes to "no swimming" this term.</div>`));
+  }
+  if(classes.length===0){
+    m.appendChild(el(`<div class="empty">No primary classes found. Classes count as primary when their year group (or name) has a year number from 1 to 6.</div>`));
+    return;
+  }
+
+  const panel = el(`<div class="panel"><h3>Primary classes — ${esc(period.name)}</h3>
+    <table><thead><tr><th>Class</th><th>Swum before</th><th>Swims this term in</th><th>Lessons this term</th></tr></thead><tbody></tbody></table></div>`);
+  const tbody = panel.querySelector('tbody');
+  classes.forEach(c=>{
+    const mine = picks[c.id];
+    const opts = sessionsOfClass(c.id).map(s=>{
+      const inPool = Object.entries(picks).filter(([cid,sid])=>cid!==c.id && sameSlot(byId(STATE.sessions,sid)||{}, s)).map(([cid])=>cid);
+      const names = inPool.map(cid=>(byId(STATE.classes, cid)||{}).name).join(' + ');
+      const shares = canShare(c.id, inPool, primaryPupils, SWIM_MAX_PUPILS);
+      const total = [c.id, ...inPool].reduce((n,cid)=>n+(pupilsOf(cid)||0), 0);
+      const note = !inPool.length ? '' : shares ? ` (shares pool with ${names} · ${total}/${SWIM_MAX_PUPILS} pupils)` : ` (pool taken by ${names})`;
+      const label = `${DAYS[s.day_of_week].slice(0,3)} ${s.start_time.slice(0,5)}–${s.end_time.slice(0,5)}${s.teacher?' · '+s.teacher:''}${note}`;
+      return `<option value="${s.id}" ${s.id===mine?'selected':''} ${inPool.length && !shares?'disabled':''}>${esc(label)}</option>`;
+    }).join('');
+    const sess = mine && byId(STATE.sessions, mine);
+    tbody.appendChild(el(`<tr>
+      <td><b>${esc(c.name)}</b> <span class="hint">${pupilsOf(c.id) ? pupilsOf(c.id)+' pupils' : 'pupils ?'}</span></td>
+      <td class="mono">${terms[c.id]||0} term${terms[c.id]===1?'':'s'} · ${before[c.id]||0} lesson${before[c.id]===1?'':'s'}${(terms[c.id]||0)>=SWIM_MAX_TERMS?' <span class="tag clay">max reached</span>':''}</td>
+      <td><select onchange="setClassSwim('${c.id}', this.value)" style="max-width:340px;"><option value="">— no swimming this term —</option>${opts}</select></td>
+      <td class="mono">${sess ? sessionDatesInPeriod(sess, period).length : '—'}</td>
+    </tr>`));
+  });
+  m.appendChild(panel);
+  renderSecondaryPool(m, period, picks);
+}
+
+/* picks: {classId: sessionId, or '' for no swimming}. Clears each class's old
+   swim session and the newly chosen one for this term, then books the new
+   one in the pool on every teaching date. */
+async function saveSwimPicks(periodId, picks){
+  const period = byId(STATE.periods, periodId);
+  const sw = swimSport(), pool = poolFacility();
+  const current = swimPicks(periodId);
+  const clear = new Set();
+  Object.entries(picks).forEach(([cid,sid])=>{ if(current[cid]) clear.add(current[cid]); if(sid) clear.add(sid); });
+  if(clear.size && !await dbWrite(
+    sb.from('programme_entries').delete()
+      .eq('school_id', STATE.currentSchoolId).eq('period_id', periodId).in('session_id', [...clear]),
+    'clear old swimming'
+  )) return false;
+  const rows = [];
+  Object.entries(picks).forEach(([cid,sid])=>{
+    const sess = sid && byId(STATE.sessions, sid);
+    if(!sess) return;
+    sessionDatesInPeriod(sess, period).forEach(date=>rows.push({
+      school_id: STATE.currentSchoolId, class_id: cid, session_id: sid, period_id: periodId,
+      date, sport_id: sw.id, facility_id: pool.id, status: 'manual'
+    }));
+  });
+  for(let i=0;i<rows.length;i+=500){
+    if(!await dbWrite(sb.from('programme_entries').insert(rows.slice(i,i+500)), 'save swimming')) return false;
+  }
+  return true;
+}
+
+/* Runs one save for the selected term, then flags that term for the generator. */
+async function applySwim(save, msg){
+  const pid = STATE._swimPeriodId;
+  showLoading(msg);
+  try{
+    if(await save(pid)) STATE._swimDirty = pid;
+    await loadAll(); render();
+  }finally{ hideLoading(); }
+}
+function applySwimPicks(picks, msg){ return applySwim(pid=>saveSwimPicks(pid, picks), msg); }
+function setClassSwim(classId, sessionId){ return applySwimPicks({[classId]: sessionId}, 'Saving swimming…'); }
+
+function autoArrangeSwimming(){
+  const pid = STATE._swimPeriodId;
+  const picks = swimPicks(pid);
+  const taken = Object.values(picks).map(id=>byId(STATE.sessions, id)).filter(Boolean);
+  const period = byId(STATE.periods, pid);
+  const plan = planSwimming(primaryClasses().filter(c=>!picks[c.id]), sessionsOfClass, taken, {
+    cap: SWIM_POOL_CAP, yearOf: yearNumOf, termsBefore: swimTerms(period), maxTerms: SWIM_MAX_TERMS,
+    prefer: lastSwimSession(period), sizeOf: primaryPupils, maxPupils: SWIM_MAX_PUPILS});
+  if(!Object.keys(plan).length){ alert(`Nothing to add: every primary class already swims this term or has had its ${SWIM_MAX_TERMS} terms, or no pool period is free.`); return; }
+  return applySwimPicks(plan, `Booking the pool for ${Object.keys(plan).length} classes…`);
+}
+
+function clearSwimming(){
+  const picks = swimPicks(STATE._swimPeriodId);
+  if(!confirm(`Remove swimming for all ${Object.keys(picks).length} classes this term?`)) return;
+  return applySwimPicks(Object.fromEntries(Object.keys(picks).map(cid=>[cid,''])), 'Clearing swimming…');
+}
+
+/* ---- Secondary (Years 7–9): the pool periods primary leaves, busiest PE periods first ---- */
+
+/* Weekly periods where Years 7–9 have PE: their groups, and how many classes (all years) have PE then. Busiest first. */
+function secondarySlots(){
+  const bySlot = {};
+  STATE.sessions.forEach(s=>{
+    const c = byId(STATE.classes, s.class_id);
+    if(c && isSecondarySwimClass(c)) (bySlot[s.day_of_week+'|'+s.start_time+'|'+s.end_time] ||= []).push(s);
+  });
+  const name = s=>(byId(STATE.classes, s.class_id)||{}).name||'';
+  return Object.entries(bySlot).map(([key, sessions])=>({
+    key,
+    sessions: sessions.sort((a,b)=>naturalCollator.compare(name(a), name(b))),
+    crowd: STATE.sessions.filter(s=>sameSlot(s, sessions[0])).length
+  })).sort((a,b)=>b.crowd-a.crowd || a.key.localeCompare(b.key));
+}
+
+/* Gives secondary the periods in `slots` order while pool periods are left. In each
+   period whose pool is free, the groups that have swum least are ticked (they take
+   turns week by week); a group swims in one period a week at most. */
+function planSecondaryPool(slots, taken, cap, lessonsBefore){
+  const busy = [...taken];
+  const swimming = new Set(taken.map(s=>s.class_id));
+  const plan = [];
+  slots.forEach(slot=>{
+    if(poolPeriodsUsed(busy)>=cap || busy.some(b=>sameSlot(b, slot.sessions[0]))) return;
+    const free = slot.sessions.filter(s=>!swimming.has(s.class_id));
+    if(!free.length) return;
+    const least = Math.min(...free.map(s=>lessonsBefore[s.class_id]||0));
+    const ticked = free.filter(s=>(lessonsBefore[s.class_id]||0)===least);
+    ticked.forEach(s=>{ swimming.add(s.class_id); busy.push(s); });
+    plan.push({slot, ticked});
+  });
+  return plan;
+}
+
+/* Books the pool for one secondary period this term: the ticked groups take turns week by week. */
+async function saveSecondarySlot(periodId, slot, ticked){
+  const period = byId(STATE.periods, periodId);
+  const sw = swimSport(), pool = poolFacility();
+  if(!await dbWrite(sb.from('programme_entries').delete()
+      .eq('school_id', STATE.currentSchoolId).eq('period_id', periodId).in('session_id', slot.sessions.map(s=>s.id)),
+    'clear old swimming')) return false;
+  if(!ticked.length) return true;
+  const rows = sessionDatesInPeriod(ticked[0], period).map((date, i)=>{
+    const s = ticked[i % ticked.length];
+    return {school_id: STATE.currentSchoolId, class_id: s.class_id, session_id: s.id, period_id: periodId,
+      date, sport_id: sw.id, facility_id: pool.id, status: 'manual'};
+  });
+  return dbWrite(sb.from('programme_entries').insert(rows), 'save secondary swimming');
+}
+
+function toggleSecondaryGroup(key, sessionId, on){
+  const slot = secondarySlots().find(s=>s.key===key);
+  if(!slot) return;
+  const picks = swimPicks(STATE._swimPeriodId);
+  const ticked = slot.sessions.filter(s=>s.id===sessionId ? on : picks[s.class_id]===s.id);
+  return applySwim(pid=>saveSecondarySlot(pid, slot, ticked), 'Saving swimming…');
+}
+
+function autoPickSecondary(){
+  const pid = STATE._swimPeriodId;
+  const taken = Object.values(swimPicks(pid)).map(id=>byId(STATE.sessions, id)).filter(Boolean);
+  const plan = planSecondaryPool(secondarySlots(), taken, SWIM_POOL_CAP, swimHistory(byId(STATE.periods, pid)));
+  if(!plan.length){ alert('Nothing to add: no pool period is left this term, or every free secondary period already has its groups.'); return; }
+  return applySwim(async p=>{
+    for(const {slot, ticked} of plan) if(!await saveSecondarySlot(p, slot, ticked)) return false;
+    return true;
+  }, `Booking the pool for ${plan.length} secondary period${plan.length===1?'':'s'}…`);
+}
+
+function renderSecondaryPool(m, period, picks){
+  const years = `Years ${SECONDARY_SWIM_YEARS[0]}–${SECONDARY_SWIM_YEARS[1]}`;
+  const slots = secondarySlots();
+  const before = swimHistory(period);
+  const taken = Object.values(picks).map(id=>byId(STATE.sessions, id)).filter(Boolean);
+  const used = poolPeriodsUsed(taken);
+  const lessons = {}; // session id -> swim lessons this term
+  STATE.entries.forEach(e=>{ if(e.period_id===period.id && isSwimEntry(e)) lessons[e.session_id] = (lessons[e.session_id]||0)+1; });
+  const when = s=>`${DAYS[s.day_of_week].slice(0,3)} ${s.start_time.slice(0,5)}–${s.end_time.slice(0,5)}`;
+  const name = id=>(byId(STATE.classes, id)||{}).name||'?';
+
+  const ygSwim = [...new Set(STATE.ygSports
+    .filter(l=>l.period_id===period.id && /swim/i.test((byId(STATE.sports, l.sport_id)||{}).name||''))
+    .map(l=>(byId(STATE.yearGroups, l.year_group_id)||{}).name).filter(Boolean))];
+  if(ygSwim.length){
+    m.appendChild(el(`<div class="conflict-box"><b>Programme setup also gives Swimming to ${esc(ygSwim.join(', '))} this term</b>Secondary swimming is planned on this page now. Remove Swimming from those year groups on page 05 so the pool isn't booked twice.
+      <div style="margin-top:8px;"><button class="btn small" onclick="goPage('programme-setup')">Open Programme setup →</button></div></div>`));
+  }
+
+  const panel = el(`<div class="panel"><h3>Secondary (${years}) — ${esc(period.name)}</h3>
+    <div class="row"><button class="btn" onclick="autoPickSecondary()">Give the busiest periods to secondary</button></div>
+    <p class="hint">Secondary gets the pool periods primary leaves: ${Math.max(0, SWIM_POOL_CAP-used)} of ${SWIM_POOL_CAP} left. The busiest periods come first, so every group in the pool frees room in MPH 1, MPH 2 and the other spaces. Tick the groups that swim in a period: two or more take turns week by week (boys A / boys B, or boys / girls). Tick one to give it the whole term and the others their turn next term. A group swims in one period a week at most.</p>
+    <table><thead><tr><th>Period</th><th>Classes in PE then</th><th>Groups in the pool</th></tr></thead><tbody></tbody></table></div>`);
+  const tbody = panel.querySelector('tbody');
+  if(!slots.length) tbody.appendChild(el(`<tr><td colspan="3" class="empty">No ${years} classes with PE found.</td></tr>`));
+  slots.forEach(slot=>{
+    const active = slot.sessions.some(s=>picks[s.class_id]===s.id);
+    const blockers = taken.filter(b=>!slot.sessions.some(s=>s.id===b.id) && sameSlot(b, slot.sessions[0]));
+    const why = blockers.length ? 'pool taken by ' + blockers.map(b=>name(b.class_id)).join(' + ')
+      : (!active && used >= SWIM_POOL_CAP) ? 'no pool period left' : '';
+    const boxes = slot.sessions.map(s=>{
+      const on = picks[s.class_id]===s.id;
+      const elsewhere = !on && picks[s.class_id] ? byId(STATE.sessions, picks[s.class_id]) : null;
+      const note = on ? ` · ${lessons[s.id]||0} this term` : elsewhere ? ` · swims ${when(elsewhere)}` : '';
+      return `<label style="display:block;"><input type="checkbox" ${on?'checked':''} ${!on && (why || elsewhere)?'disabled':''} onchange="toggleSecondaryGroup('${slot.key}','${s.id}', this.checked)"> ${esc(name(s.class_id))} <span class="hint">${before[s.class_id]||0} lessons before${esc(note)}</span></label>`;
+    }).join('');
+    tbody.appendChild(el(`<tr><td class="mono">${when(slot.sessions[0])}</td><td class="mono">${slot.crowd}</td><td>${boxes}${why ? `<div class="hint">${esc(why)}</div>` : ''}</td></tr>`));
+  });
+  m.appendChild(panel);
+}
+
+async function createSwimBasics(){
+  showLoading('Setting up the pool…');
+  try{
+    let sw = swimSport(), pool = poolFacility();
+    if(!sw){
+      const {data, error} = await sb.from('sports').insert({school_id: STATE.currentSchoolId, name:'Swimming'}).select().single();
+      if(error){ alert('Could not create the Swimming sport: '+error.message); return; }
+      sw = data;
+    }
+    if(!pool){
+      const {data, error} = await sb.from('facilities').insert({school_id: STATE.currentSchoolId, name:'Pool'}).select().single();
+      if(error){ alert('Could not create the Pool facility: '+error.message); return; }
+      pool = data;
+    }
+    if(!STATE.sportFacilities.some(l=>l.sport_id===sw.id && l.facility_id===pool.id)){
+      await dbWrite(sb.from('sport_facilities').insert({school_id: STATE.currentSchoolId, sport_id: sw.id, facility_id: pool.id}), 'link pool to swimming');
+    }
+    await loadAll(); render();
+  }finally{ hideLoading(); }
+}
+
+/* ---------------------------------------------------------
    GENERATOR
    --------------------------------------------------------- */
 function renderGenerator(){
   const m = document.getElementById('main');
   m.appendChild(el(head('06 · Engine','Programme generator','Builds a feasible programme from your classes, timetable, sports, facilities and dates. Two classes are never assigned the same facility at the same time.')));
 
-  const perOptions = STATE.periods.map(p=>`<option value="${p.id}">${esc(p.name)} (${p.start_date} → ${p.end_date})</option>`).join('');
+  const perOptions = STATE.periods.map(p=>`<option value="${p.id}" ${p.id===STATE._swimDirty?'selected':''}>${esc(p.name)} (${p.start_date} → ${p.end_date})</option>`).join('');
   const panel = el(`<div class="panel"><h3>Run generator</h3>
     <div class="row">
       <div class="field"><label>Term / period</label><select id="genPeriod" onchange="updateGenSportPreview()">${perOptions || '<option value="">Add a period first</option>'}</select></div>
@@ -1988,7 +2488,7 @@ function renderGenerator(){
       <button class="btn secondary" style="align-self:flex-end;" onclick="clearGenerated()">Clear generated (keep manual)</button>
     </div>
     <div id="genSportPreview" style="margin-top:12px;"></div>
-    <p class="hint">Sports come from Programme setup (page 05) for the term selected above. Existing entries marked "manual" are preserved and never overwritten by regeneration.</p>
+    <p class="hint">Sports come from Programme setup (page 05) for the term selected above. Existing entries marked "manual" — including swimming from page 05b — are preserved and never overwritten by regeneration. Older classes pick their space first, so when two classes want MPH 1 or MPH 2 at the same time, the older one gets it.</p>
   </div>`);
   m.appendChild(panel);
   updateGenSportPreview();
@@ -2015,7 +2515,7 @@ function renderGenerator(){
 
 function dateRange(start,end){
   const out=[]; let d=new Date(start+'T00:00:00'); const e=new Date(end+'T00:00:00');
-  while(d<=e){ out.push(d.toISOString().slice(0,10)); d.setDate(d.getDate()+1); }
+  while(d<=e){ out.push(isoDay(d)); d.setDate(d.getDate()+1); }
   return out;
 }
 
@@ -2176,7 +2676,8 @@ async function runGenerator(){
   }
 
   const newEntries = [];
-  const classes = STATE.classes;
+  // oldest year groups claim spaces first: older classes get MPH 1 & 2 (or any contested space) ahead of younger ones on at the same time
+  const classes = [...STATE.classes].sort((a,b)=>yearNumOf(b)-yearNumOf(a));
   for(const date of allDates){
     if(unavailableDates.has(date)) continue;
     const dow = new Date(date+'T00:00:00').getDay(); // 0=Sun
@@ -2218,6 +2719,7 @@ async function runGenerator(){
       if(!await dbWrite(sb.from('programme_entries').insert(newEntries.slice(i,i+500)), 'save generated entries')) return;
     }
   }
+  if(STATE._swimDirty===periodId) STATE._swimDirty = null;
   await loadAll();
   hideLoading();
   goPage('calendar');
@@ -2321,6 +2823,7 @@ function renderCalendar(){
   const legend = el(`<div class="legend">
     <span><i style="background:var(--court-dim)"></i>Generated</span>
     <span><i style="background:#fdf1de"></i>Manually set / rescued</span>
+    <span><i style="background:#dbe8f7"></i>Swimming (set on page 05b)</span>
     <span><i style="background:var(--danger-dim)"></i>Conflict — pick a free space in the cell</span>
   </div>`);
   m.appendChild(legend);
@@ -2361,7 +2864,7 @@ function renderCalendar(){
     const dow = d.getDay(); // 0=Sun
     const diff = dow===0 ? -6 : 1-dow;
     d.setDate(d.getDate()+diff);
-    return d.toISOString().slice(0,10);
+    return isoDay(d);
   }
   const withSession = [];
   const noSession = [];
@@ -2399,8 +2902,9 @@ function renderCalendar(){
           const fac = byId(STATE.facilities, e.facility_id);
           const sessRec = byId(STATE.sessions, e.session_id);
           const teacher = sessRec && sessRec.teacher ? sessRec.teacher.trim() : '';
+          const swim = isSwimEntry(e) && e.status !== 'conflict';
           let rescue = '';
-          if(e.status === 'conflict' || e.status === 'manual'){
+          if(!swim && (e.status === 'conflict' || e.status === 'manual')){
             const free = freeFacilitiesAt(e);
             const linkedIds = new Set(STATE.sportFacilities.filter(l=>l.sport_id===e.sport_id).map(l=>l.facility_id));
             const linkedFree = free.filter(f=>linkedIds.has(f.id));
@@ -2422,7 +2926,7 @@ function renderCalendar(){
                 onclick="event.stopPropagation(); clearRescueFacility('${e.id}')">Undo this choice</button>`;
             }
           }
-          return `<div class="status-${e.status}" style="border-radius:6px;padding:4px 6px;margin-bottom:4px;cursor:pointer;" onclick="editEntry('${e.id}')">
+          return `<div class="status-${swim?'swim':e.status}" style="border-radius:6px;padding:4px 6px;margin-bottom:4px;cursor:pointer;" onclick="editEntry('${e.id}')">
             <div class="sport">${cls?esc(cls.name):'?'}${teacher?' — '+esc(teacher):''}</div>
             <div class="fac">${sp?esc(sp.name):'unassigned'}${fac?' · '+esc(fac.name):''}${teacher?'':' · <span style="opacity:.75">no teacher set</span>'}</div>
             ${rescue}
@@ -2513,6 +3017,11 @@ function renderExport(){
   </div>`);
   m.appendChild(otherPrints);
 
+  m.appendChild(el(`<div class="panel"><h3>Staff timetables for the PE team (Excel)</h3>
+    <p class="hint" style="margin-bottom:12px;">One workbook with an "All staff" tab plus one tab per teacher. Each tab shows the full weekly timetable for every term, with that teacher's PE periods in <b style="background:#f9b26b;color:#1c2321;padding:0 4px;">orange</b> and swimming in <b style="background:#8db8e8;color:#1c2321;padding:0 4px;">blue</b>, each with its space. Generate each term first so every period shows where it's taught. Drop the file in the PE team's shared Google Drive folder: Drive opens it as a Google Sheet and keeps the colours.</p>
+    <button class="btn" onclick="exportStaffTimetables()">Download staff timetables (.xlsx)</button>
+  </div>`));
+
   const dl = el(`<div class="panel"><h3>Download</h3>
     <div class="row">
       <button class="btn" onclick="exportWorkbook()">Excel workbook (everything)</button>
@@ -2547,7 +3056,7 @@ function buildWeeklyScheduleContainer(teacher){
   const monday = getMondayOfWeek(new Date());
   const weekDates = [0,1,2,3,4].map(i=>{
     const d = new Date(monday); d.setDate(d.getDate()+i);
-    return d.toISOString().slice(0,10);
+    return isoDay(d);
   });
 
   let entries = STATE.entries.filter(e=>weekDates.includes(e.date));
@@ -2750,6 +3259,106 @@ function exportWorkbook(){
   const stamp = new Date().toISOString().slice(0,10);
   XLSX.writeFile(wb, `${schoolName.replace(/[^a-zA-Z0-9]+/g,'-')}-pe-programme-${stamp}.xlsx`);
 }
+
+/* "Mike/Fadzil" or "Adilah, Alan" -> each teacher on their own */
+function teacherNamesOf(s){ return (s.teacher||'').split(/[\/,+&]/).map(t=>t.trim()).filter(Boolean); }
+
+const XL_ORANGE = 'F9B26B', XL_BLUE = '8DB8E8';
+
+/* Laid out like the paper PE timetable: times down the side, each day as
+   wide as its busiest period so every class gets its own cell — that's
+   what lets one teacher's periods be coloured while the rest stay grey. */
+function buildStaffTimetableWorkbook(){
+  const slotKey = s=>s.start_time.slice(0,5)+'–'+s.end_time.slice(0,5);
+  const slots = [...new Set(STATE.sessions.map(slotKey))].sort();
+  const at = {}; // "day|slot" -> its sessions
+  STATE.sessions.forEach(s=>{ const k = s.day_of_week+'|'+slotKey(s); (at[k] = at[k] || []).push(s); });
+  const clsName = s=>(byId(STATE.classes, s.class_id)||{}).name || '?';
+  Object.values(at).forEach(list=>list.sort((a,b)=>naturalCollator.compare(clsName(a), clsName(b))));
+  const width = [0,1,2,3,4].map(d=>Math.max(1, ...slots.map(k=>(at[d+'|'+k]||[]).length)));
+  const firstCol = [];
+  let lastCol = 0;
+  width.forEach((w,d)=>{ firstCol[d] = lastCol+1; lastCol += w; });
+
+  // per term and session: swimming or PE, the space(s) used, any unresolved clash
+  const info = {};
+  STATE.entries.forEach(e=>{
+    const k = e.period_id+'|'+e.session_id;
+    const i = info[k] = info[k] || {swim:false, facs:new Set(), clash:false};
+    if(isSwimEntry(e)) i.swim = true; else i.pe = true;
+    if(e.status==='conflict') i.clash = true;
+    const f = byId(STATE.facilities, e.facility_id);
+    if(f) i.facs.add(f.name);
+  });
+
+  // one tab per teacher; "Leo" and "leo" are the same person
+  const teachers = new Map();
+  STATE.sessions.forEach(s=>teacherNamesOf(s).forEach(t=>{ if(!teachers.has(t.toLowerCase())) teachers.set(t.toLowerCase(), t); }));
+  const tabs = [null, ...[...teachers.values()].sort((a,b)=>naturalCollator.compare(a,b))];
+  const terms = STATE.periods.length ? STATE.periods : [null];
+
+  const line = {style:'thin', color:{rgb:'BBBBBB'}};
+  const cell = {alignment:{wrapText:true, vertical:'top'}, border:{top:line, bottom:line, left:line, right:line}, font:{sz:9}};
+  const filled = rgb=>({...cell, fill:{patternType:'solid', fgColor:{rgb}}});
+  const dim = {...cell, font:{sz:9, color:{rgb:'8A8A8A'}}};
+  const head = {...filled('E7E6E0'), font:{sz:10, bold:true}, alignment:{horizontal:'center', vertical:'center'}};
+
+  const wb = XLSX.utils.book_new();
+  tabs.forEach(who=>{
+    const ws = {}, merges = [], rowHeights = [];
+    let r = 0;
+    const put = (c, v, s)=>{ ws[XLSX.utils.encode_cell({r, c})] = {t:'s', v, s}; };
+    put(0, `${STATE.school.name||'PE'} — ${who||'All staff'}`, {font:{sz:14, bold:true}}); r++;
+    put(0, who ? 'Orange: your PE periods · Blue: your swimming periods · Grey: the rest of the PE team' : 'Orange: PE · Blue: swimming', {font:{sz:9, italic:true}});
+    r += 2;
+    terms.forEach(term=>{
+      put(0, term ? `${term.name}  (${term.start_date} → ${term.end_date})` : 'Weekly timetable', {font:{sz:12, bold:true}}); r++;
+      put(0, 'Time', head);
+      [0,1,2,3,4].forEach(d=>{
+        for(let i=0;i<width[d];i++) put(firstCol[d]+i, i ? '' : DAYS[d], head);
+        if(width[d]>1) merges.push({s:{r, c:firstCol[d]}, e:{r, c:firstCol[d]+width[d]-1}});
+      });
+      r++;
+      slots.forEach(k=>{
+        put(0, k, {...head, alignment:{vertical:'top'}});
+        [0,1,2,3,4].forEach(d=>{
+          const list = at[d+'|'+k] || [];
+          for(let i=0;i<width[d];i++){
+            const s = list[i];
+            if(!s){ put(firstCol[d]+i, '', cell); continue; }
+            const it = (term && info[term.id+'|'+s.id]) || {swim:false, facs:new Set(), clash:false};
+            const text = [
+              clsName(s) + (it.swim ? (it.pe ? ' · Swim some weeks' : ' · Swim') : ''),
+              s.teacher || '',
+              ([...it.facs].join(' / ') + (it.clash ? ' ⚠ no space some weeks' : '')).trim(),
+            ].filter(Boolean).join('\n');
+            const mine = !who || teacherNamesOf(s).some(t=>t.toLowerCase()===who.toLowerCase());
+            put(firstCol[d]+i, text, mine ? filled(it.swim ? XL_BLUE : XL_ORANGE) : dim);
+          }
+        });
+        rowHeights[r] = {hpt:40};
+        r++;
+      });
+      r++;
+    });
+    ws['!ref'] = XLSX.utils.encode_range({s:{r:0, c:0}, e:{r, c:lastCol}});
+    ws['!merges'] = merges;
+    ws['!cols'] = [{wch:12}, ...Array(lastCol).fill({wch:15})];
+    ws['!rows'] = rowHeights;
+    // Excel tab names: at most 31 characters, none of : \ / ? * [ ]
+    const base = (who||'All staff').replace(/[:\\\/?*\[\]]/g,' ').slice(0,31);
+    let name = base;
+    for(let n=2; wb.SheetNames.includes(name); n++) name = base.slice(0,26)+` (${n})`;
+    XLSX.utils.book_append_sheet(wb, ws, name);
+  });
+  return wb;
+}
+
+function exportStaffTimetables(){
+  if(!STATE.sessions.length){ alert('No sessions yet — import or add the timetable first.'); return; }
+  const wb = buildStaffTimetableWorkbook();
+  XLSX.writeFile(wb, `${(STATE.school.name||'school').replace(/[^a-zA-Z0-9]+/g,'-')}-PE-staff-timetables.xlsx`);
+}
 function exportCSV(){
   const rows = [['Date','Day','Class','Sport','Facility','Status']];
   STATE.entries.slice().sort((a,b)=>a.date.localeCompare(b.date)).forEach(e=>{
@@ -2772,7 +3381,7 @@ function exportCSV(){
    --------------------------------------------------------- */
 function renderSettings(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('09 · Account','Settings',"Manage the current school's name, or switch between the schools on this account.")));
+  m.appendChild(el(head('09 · Settings','Settings',"Manage the current school's name, switch between schools, and back up your data.")));
 
   if(!STATE.currentSchoolId || !STATE.school){
     m.appendChild(el(`<div class="panel"><h3>No school selected yet</h3>
@@ -2787,7 +3396,7 @@ function renderSettings(){
   </div>`);
   m.appendChild(panel);
 
-  const allPanel = el(`<div class="panel"><h3>All schools on this account (${STATE.schools.length})</h3>
+  const allPanel = el(`<div class="panel"><h3>All schools in this planner (${STATE.schools.length})</h3>
     <table><thead><tr><th>Name</th><th></th></tr></thead><tbody id="allSchoolsBody"></tbody></table>
     <div class="row" style="margin-top:14px;">
       <div class="field"><label>New school name</label><input type="text" id="newSchoolName" placeholder="e.g. Riverside Primary"></div>
@@ -2807,9 +3416,12 @@ function renderSettings(){
     </tr>`));
   });
 
-  const acc = el(`<div class="panel"><h3>Account</h3>
-    <p class="mono" style="font-size:13px;">${esc(STATE.session.user.email)}</p>
-    <button class="btn secondary" onclick="logout()">Log out</button>
+  const acc = el(`<div class="panel"><h3>Your data</h3>
+    <p class="hint">No account needed: everything is saved in this browser on this computer. Download a backup now and then, and use it to move the planner to another computer or browser. Clearing the browser's site data deletes what is saved here.</p>
+    <div class="row" style="margin-top:10px;">
+      <button class="btn" onclick="downloadBackup()">Download backup (.json)</button>
+      <label class="btn secondary" style="cursor:pointer;">Restore from backup…<input type="file" accept=".json,application/json" hidden onchange="restoreBackup(this)"></label>
+    </div>
   </div>`);
   m.appendChild(acc);
 
@@ -2827,24 +3439,23 @@ async function runDiagnostics(){
   out.style.display='block';
   out.textContent = 'Running…';
   const lines = [];
-  lines.push('Logged in as: ' + STATE.session.user.email);
-  lines.push('Logged in user id: ' + STATE.session.user.id);
+  lines.push('Storage: this browser (IndexedDB), no account');
   lines.push('');
   lines.push('Current school id (in app memory): ' + STATE.currentSchoolId);
   lines.push('Current school name (in app memory): ' + (STATE.school ? STATE.school.name : 'null'));
   lines.push('');
   lines.push('Schools in app memory (' + STATE.schools.length + '):');
-  STATE.schools.forEach(s=> lines.push('  - ' + s.id + '  "' + s.name + '"  owner=' + s.owner_id));
+  STATE.schools.forEach(s=> lines.push('  - ' + s.id + '  "' + s.name + '"'));
   lines.push('');
   lines.push('Classes in app memory (' + STATE.classes.length + '):');
   STATE.classes.forEach(c=> lines.push('  - ' + c.id + '  "' + c.name + '"  school_id=' + c.school_id));
   lines.push('');
-  lines.push('--- Now querying Supabase directly (bypassing app memory) ---');
+  lines.push('--- Now reading the saved data directly (bypassing app memory) ---');
   const {data: liveSchools, error: schoolErr} = await sb.from('schools').select('*');
   lines.push('');
   lines.push('Live schools query error: ' + (schoolErr ? schoolErr.message : 'none'));
   lines.push('Live schools returned (' + (liveSchools?liveSchools.length:0) + '):');
-  (liveSchools||[]).forEach(s=> lines.push('  - ' + s.id + '  "' + s.name + '"  owner=' + s.owner_id));
+  (liveSchools||[]).forEach(s=> lines.push('  - ' + s.id + '  "' + s.name + '"'));
   const {data: liveClasses, error: classErr} = await sb.from('classes').select('*');
   lines.push('');
   lines.push('Live classes query error: ' + (classErr ? classErr.message : 'none'));
@@ -2879,7 +3490,7 @@ async function captureFacilitiesDom(){
 }
 async function saveSchoolName(){
   const name = document.getElementById('schoolNameInput').value.trim();
-  const {error} = await sb.from('schools').upsert({id: STATE.currentSchoolId, owner_id: STATE.session.user.id, name});
+  const {error} = await sb.from('schools').upsert({id: STATE.currentSchoolId, name});
   if(error){ alert(error.message); return; }
   await loadSchools();
   await loadAll();
@@ -2890,6 +3501,190 @@ async function addSchoolFromSettings(){
   await createSchool(name);
   render();
 }
+
+/* ---------------------------------------------------------
+   TUTORIAL — a swipeable, screenshot-by-screenshot tour of the
+   whole workflow, from creating a school to printing. Screenshots live
+   in tutorial/ next to this file. `page` adds an "Open this page"
+   button once a school is loaded; `where` names the sidebar item.
+   --------------------------------------------------------- */
+const TUTORIAL_SLIDES = [
+  {img:'02-create-school', title:'Create your school',
+   text:'Everything you set up belongs to a school. Give yours a name to get started. You can keep several schools, and you can switch between them from the menu on the left.'},
+  {img:'03-dashboard', where:'Dashboard', page:'dashboard', title:'Follow the setup checklist',
+   text:'The dashboard shows what you\'ve set up so far and which steps are left. Each <b>Open →</b> button takes you to the right page, so come back here any time to see what\'s left.'},
+  {img:'04-import-upload', where:'Import from Excel', page:'import', title:'Import your PE timetable',
+   text:'Upload the staff timetable as an Excel or CSV file: days across the top, times down the side, with the class on the first line of each cell and the teacher(s) on the next line. The <b>splitting rules</b> decide how a cell with several teachers becomes separate classes. For example, "5CH" with two teachers becomes 5C and 5H.'},
+  {img:'05-import-review', where:'Import from Excel', page:'import', title:'Check everything before importing',
+   text:'Choose a year group for each class found in the file, then check every session. You can fix times, class names and teachers, or untick a row to leave it out. Nothing is saved until you click <b>Import these sessions</b>, and you can undo any import later.'},
+  {img:'06-timetable', where:'Classes & timetable', page:'classes', title:'See your weekly timetable',
+   text:'Every class and its weekly PE sessions now appear here as one grid. You can also add year groups, classes and sessions by hand, or click a session\'s teacher to change it.'},
+  {img:'07-teacher-workload', where:'Teacher workload', page:'workload', title:'Spot double-booked teachers',
+   text:'The same timetable, sorted by teacher. It shows how many sessions each person teaches per week. If a teacher is booked into two classes at the same time, both sessions are flagged in red so you can fix the timetable.'},
+  {img:'08-facilities', where:'Facilities', page:'facilities', title:'List your facilities',
+   text:'Add every space PE can use, such as fields, halls, the pool, the track or the gym. Add them before your sports so you can link the two in the next step.'},
+  {img:'09-sports', where:'Sports', page:'sports', title:'Add sports and where they\'re played',
+   text:'For each sport, tick the facilities it can use. The generator only puts a sport in a facility linked to it, so linking two fields to Football lets two groups play at the same time.'},
+  {img:'10-calendar-pdf', where:'Periods & dates', page:'periods', title:'Import your academic calendar',
+   text:'Upload the school\'s calendar as a PDF and the app finds the term start dates and public holidays for you. Term end dates are estimated from the day before the next term starts, so check them before clicking <b>Add the ticked dates</b>.'},
+  {img:'11-terms-days-off', where:'Periods & dates', page:'periods', title:'Set your terms and days off',
+   text:'Your terms and unavailable dates are listed here, and you can add more by hand, like sports day or exam weeks. PE is never scheduled on an unavailable date, and a week with no available days doesn\'t count towards the term.'},
+  {img:'12-programme-setup', where:'Programme setup', page:'programme-setup', title:'Choose sports for each term',
+   text:'For each year group, pick the sports it does this term and how many weeks each one lasts. Tick <b>Start the term with this</b> if every group should begin with the same sport. You\'ll get a warning if the weeks don\'t fill the term, or if there aren\'t enough facilities for every group.'},
+  {img:'13-generator', where:'Generator', page:'generator', title:'Generate the programme',
+   text:'Pick a term, check which sports each year group will do, then click <b>Generate programme</b>. Every session gets a sport and a facility, and two classes are never put in the same space at the same time. Anything you changed by hand is kept if you generate again.'},
+  {img:'14-calendar', where:'Calendar / grid', page:'calendar', title:'Read your calendar',
+   text:'The programme is shown week by week, laid out like your timetable, with the sport and facility for every session. Green means generated, amber means changed by hand and red means a conflict. Use the filters to show a single term, class or teacher.'},
+  {img:'15-fix-conflicts', where:'Calendar / grid', page:'calendar', title:'Fix conflicts in one click',
+   text:'A red session had no free facility. Pick a free space from the dropdown in the cell to fix it. Spaces normally used for that sport are listed first. Changed your mind? Click <b>Undo this choice</b>.'},
+  {img:'16-export', where:'Export / print', page:'export', title:'Print and share',
+   text:'Print this week\'s schedule, or save it as a PDF, for one teacher or the whole department. It always fits on one A4 page. The Excel workbook contains the full programme and all your settings, so it also works as a backup.'},
+];
+let tutIndex = 0;
+let tutReturnFocus = null;
+
+function buildTutorial(){
+  const box = document.getElementById('tutorial');
+  if(box.dataset.built) return;
+  box.dataset.built = '1';
+  const n = TUTORIAL_SLIDES.length;
+  box.innerHTML = `<div class="tut-dialog" role="dialog" aria-modal="true" aria-label="Tutorial">
+    <div class="tut-top">
+      <div class="tut-label">Tutorial · <span id="tutCount" aria-live="polite"></span></div>
+      <button class="tut-close" onclick="closeTutorial()" aria-label="Close tutorial">✕</button>
+    </div>
+    <div class="tut-viewport" id="tutViewport" aria-roledescription="carousel">
+      <div class="tut-track" id="tutTrack">
+        ${TUTORIAL_SLIDES.map((s,i)=>`<section class="tut-slide" aria-roledescription="slide" aria-label="Step ${i+1} of ${n}">
+          <div class="tut-shot"><a href="tutorial/${s.img}.webp" target="_blank" rel="noopener" draggable="false" title="Open full size">
+            <img data-src="tutorial/${s.img}.webp" alt="Screenshot: ${esc(s.title)}" draggable="false"></a></div>
+          <div class="tut-text">
+            <div class="tut-step">Step ${i+1} of ${n}${s.where?' · '+esc(s.where):''}</div>
+            <h2>${esc(s.title)}</h2>
+            <p>${s.text}</p>
+            ${s.page?`<button class="btn secondary small tut-open" onclick="closeTutorial(); goPage('${s.page}')">Open this page →</button>`:''}
+          </div>
+        </section>`).join('')}
+      </div>
+    </div>
+    <div class="tut-foot">
+      <button class="btn secondary" id="tutPrev" onclick="tutGo(tutIndex-1)">← Back</button>
+      <div class="tut-dots">${TUTORIAL_SLIDES.map((s,i)=>`<button aria-label="Go to step ${i+1}: ${esc(s.title)}" onclick="tutGo(${i})"></button>`).join('')}</div>
+      <button class="btn" id="tutNext" onclick="tutNext()">Next →</button>
+    </div>
+  </div>`;
+  box.addEventListener('click', e=>{ if(e.target===box) closeTutorial(); });
+  bindTutorialSwipe();
+}
+
+/* With no argument it resumes where the user left off, so "Open this
+   page" → do the step → "Tutorial" picks up at the same slide. */
+function openTutorial(start){
+  buildTutorial();
+  const box = document.getElementById('tutorial');
+  const track = document.getElementById('tutTrack');
+  if(!box.hidden) return;
+  tutReturnFocus = document.activeElement;
+  const canNav = document.getElementById('app').classList.contains('ready') && !!STATE.currentSchoolId;
+  box.querySelectorAll('.tut-open').forEach(b=>{ b.hidden = !canNav; });
+  box.hidden = false;
+  document.body.style.overflow = 'hidden';
+  const last = TUTORIAL_SLIDES.length-1;
+  track.classList.add('dragging'); // jump straight there, no slide-in animation
+  tutGo(start!==undefined ? start : (tutIndex>=last ? 0 : tutIndex));
+  void track.offsetWidth;
+  track.classList.remove('dragging');
+  document.getElementById('tutNext').focus();
+  try{ localStorage.setItem('pe_tutorial_seen','1'); }catch(e){}
+}
+
+function closeTutorial(){
+  const box = document.getElementById('tutorial');
+  if(!box || box.hidden) return;
+  box.hidden = true;
+  document.body.style.overflow = '';
+  if(tutReturnFocus && document.contains(tutReturnFocus)) tutReturnFocus.focus();
+}
+
+function tutNext(){
+  if(tutIndex >= TUTORIAL_SLIDES.length-1) closeTutorial();
+  else tutGo(tutIndex+1);
+}
+
+function tutGo(i){
+  const n = TUTORIAL_SLIDES.length;
+  tutIndex = Math.max(0, Math.min(n-1, i));
+  const track = document.getElementById('tutTrack');
+  track.style.transform = `translateX(${-tutIndex*100}%)`;
+  // off-screen slides must not take keyboard focus, or the browser
+  // scrolls the viewport sideways to reveal them
+  track.querySelectorAll('.tut-slide').forEach((s,k)=>{ s.inert = k!==tutIndex; });
+  document.querySelectorAll('#tutorial .tut-dots button').forEach((d,k)=>{
+    d.classList.toggle('on', k===tutIndex);
+    if(k===tutIndex) d.setAttribute('aria-current','step'); else d.removeAttribute('aria-current');
+  });
+  document.getElementById('tutCount').textContent = `${tutIndex+1} / ${n}`;
+  document.getElementById('tutPrev').disabled = tutIndex===0;
+  document.getElementById('tutNext').textContent = tutIndex===n-1 ? 'Done' : 'Next →';
+  // load this screenshot and its neighbours, so a swipe never shows a blank
+  const imgs = track.querySelectorAll('.tut-slide img');
+  [tutIndex-1, tutIndex, tutIndex+1].forEach(k=>{
+    if(imgs[k] && !imgs[k].getAttribute('src')) imgs[k].src = imgs[k].dataset.src;
+  });
+}
+
+function bindTutorialSwipe(){
+  const vp = document.getElementById('tutViewport');
+  const track = document.getElementById('tutTrack');
+  let pid = null, x0 = 0, y0 = 0, dx = 0, axis = null, swiped = false;
+  vp.addEventListener('pointerdown', e=>{
+    if(e.button!==0 || e.target.closest('button')) return;
+    pid = e.pointerId; x0 = e.clientX; y0 = e.clientY; dx = 0; axis = null; swiped = false;
+  });
+  vp.addEventListener('pointermove', e=>{
+    if(e.pointerId!==pid) return;
+    const mx = e.clientX-x0, my = e.clientY-y0;
+    if(!axis){
+      if(Math.abs(mx)<8 && Math.abs(my)<8) return;
+      // mostly vertical: leave it to the browser so the slide text can scroll
+      axis = Math.abs(mx)>Math.abs(my) ? 'x' : 'y';
+      if(axis==='y'){ pid = null; return; }
+      swiped = true;
+      vp.setPointerCapture(pid);
+      track.classList.add('dragging');
+    }
+    const atEdge = (tutIndex===0 && mx>0) || (tutIndex===TUTORIAL_SLIDES.length-1 && mx<0);
+    dx = atEdge ? mx/3 : mx;
+    track.style.transform = `translateX(calc(${-tutIndex*100}% + ${dx}px))`;
+  });
+  const end = e=>{
+    if(e.pointerId!==pid) return;
+    pid = null;
+    if(axis!=='x') return;
+    track.classList.remove('dragging');
+    const limit = Math.min(80, vp.clientWidth*0.18);
+    tutGo(dx<-limit ? tutIndex+1 : dx>limit ? tutIndex-1 : tutIndex);
+  };
+  vp.addEventListener('pointerup', end);
+  vp.addEventListener('pointercancel', end);
+  // a swipe that ends over a screenshot must not also open it full size
+  vp.addEventListener('click', e=>{ if(swiped){ e.preventDefault(); e.stopPropagation(); swiped = false; } }, true);
+}
+
+document.addEventListener('keydown', e=>{
+  const box = document.getElementById('tutorial');
+  if(!box || box.hidden) return;
+  if(e.key==='Escape') closeTutorial();
+  else if(e.key==='ArrowRight') tutGo(tutIndex+1);
+  else if(e.key==='ArrowLeft') tutGo(tutIndex-1);
+  else if(e.key==='Tab'){
+    // keep keyboard focus inside the dialog while it's open
+    const f = [...box.querySelectorAll('button, a[href]')].filter(x=>!x.disabled && !x.closest('[inert]') && x.offsetParent!==null);
+    if(!f.length) return;
+    if(e.shiftKey && document.activeElement===f[0]){ e.preventDefault(); f[f.length-1].focus(); }
+    else if(!e.shiftKey && document.activeElement===f[f.length-1]){ e.preventDefault(); f[0].focus(); }
+  }
+});
 
 /* ---------------------------------------------------------
    GO
