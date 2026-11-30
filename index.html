@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<!-- BUILD: v51-swim-terms-secondary -->
+<!-- BUILD: v52-import-swim-history -->
 <title>PE Programme Planner</title>
 <!-- xlsx-js-style = SheetJS 0.18.5 plus cell colours, needed for the orange/blue staff timetables -->
 <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
@@ -864,6 +864,14 @@ function renderImport(){
     </div>
     <p class="hint" style="margin-bottom:14px;">Choosing a previous import here removes exactly what that import created (same rule as Undo — never touches anything used elsewhere) before adding this new parse. Use this when you've re-uploaded the same file with different splitting options above.</p>
     ` : ''}
+    ${IMPORT.rows.some(r=>r.swim) ? (STATE.periods.length ? `
+    <div class="field" style="max-width:420px;margin-bottom:14px;">
+      <label>Lessons marked "Sw" (${IMPORT.rows.filter(r=>r.swim).length}) are swimming in</label>
+      <select id="importSwimTerm">
+        <option value="">— don't book them as swimming —</option>
+        ${naturalSortBy(STATE.periods, 'start_date').map((p,i)=>`<option value="${p.id}" ${i===0?'selected':''}>${esc(p.name)} (${p.start_date} → ${p.end_date})</option>`).join('')}
+      </select>
+    </div>` : `<p class="hint" style="margin-bottom:14px;">${IMPORT.rows.filter(r=>r.swim).length} lessons are marked "Sw". Add your terms on Periods &amp; dates first if you want them booked as swimming for that term.</p>`) : ''}
     <table><thead><tr><th></th><th>Day</th><th>Start</th><th>End</th><th>Class</th><th>Teacher</th></tr></thead><tbody id="importRowsBody"></tbody></table>
     <button class="btn" style="margin-top:14px;" onclick="commitImport()">Import these sessions</button>
   </div>`);
@@ -875,7 +883,7 @@ function renderImport(){
       <td>${DAYS[r.day].slice(0,3)}</td>
       <td><input type="time" id="start_${i}" value="${r.start}" style="width:100px;"></td>
       <td><input type="time" id="end_${i}" value="${r.end}" style="width:100px;"></td>
-      <td><input type="text" id="cls_${i}" value="${esc(r.className)}" style="width:110px;"></td>
+      <td><input type="text" id="cls_${i}" value="${esc(r.className)}" style="width:110px;">${r.swim?' <span class="tag status-swim">swim</span>':''}</td>
       <td><input type="text" id="tch_${i}" value="${esc(r.teacher)}" style="width:140px;"></td>
     </tr>`));
   });
@@ -991,6 +999,7 @@ function parseCurrentSheet(){
 
 const DAY_NAMES = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY'];
 
+const SWIM_MARK = /\s+(sw|swim|swimming)\s*$/i;
 function parseTimetableSheet(sheet, options){
   options = options || {primarySplit:true, secondarySplit:true};
   if(!sheet['!ref']) throw new Error('This sheet appears to be empty.');
@@ -1075,11 +1084,14 @@ function parseTimetableSheet(sheet, options){
       function addRow(txt, dayIdx){
         const lines = txt.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
         if(!lines.length) return;
-        const className = lines[0];
+        // "5S Sw" on the first line: class 5S, and that lesson is swimming
+        const swim = SWIM_MARK.test(lines[0]);
+        const className = lines[0].replace(SWIM_MARK, '').trim();
+        const push = row=>rows.push(swim ? {...row, swim:true} : row);
         const teacherRaw = lines.slice(1).join('/');
         const teacherList = teacherRaw.split(/[\/,+&]/).map(t=>t.trim()).filter(Boolean);
         if(teacherList.length<=1){
-          rows.push({day: dayIdx, start, end, className, teacher: teacherList[0]||''});
+          push({day: dayIdx, start, end, className, teacher: teacherList[0]||''});
           return;
         }
         // Primary (Year 1–6): a cell already showing separate class codes
@@ -1096,7 +1108,7 @@ function parseTimetableSheet(sheet, options){
             });
             if(allValid){
               teacherList.forEach((teacher,i)=>{
-                rows.push({day: dayIdx, start, end, className: pieces[i], teacher});
+                push({day: dayIdx, start, end, className: pieces[i], teacher});
               });
               return;
             }
@@ -1112,14 +1124,16 @@ function parseTimetableSheet(sheet, options){
             const letters = codeMatch[2].split('');
             if(yearNum>=1 && yearNum<=6 && letters.length===teacherList.length){
               teacherList.forEach((teacher,i)=>{
-                rows.push({day: dayIdx, start, end, className: yearNum+letters[i], teacher});
+                push({day: dayIdx, start, end, className: yearNum+letters[i], teacher});
               });
               return;
             }
           }
         }
         // Secondary (Year 7–11): gender-split groups sharing the same time slot.
-        if(options.secondarySplit){
+        // A primary class with two adults (e.g. "Redha + AT") stays one class.
+        const leadYear = parseInt((className.match(/^\d{1,2}/)||['0'])[0], 10);
+        if(options.secondarySplit && !(leadYear>=1 && leadYear<=6)){
           const boysCount = Math.ceil(teacherList.length/2);
           const girlsCount = teacherList.length - boysCount;
           teacherList.forEach((teacher,i)=>{
@@ -1130,12 +1144,12 @@ function parseTimetableSheet(sheet, options){
               const gi = i-boysCount+1;
               groupName = className + (girlsCount>1 ? ` girls${gi}` : ' girls');
             }
-            rows.push({day: dayIdx, start, end, className: groupName, teacher});
+            push({day: dayIdx, start, end, className: groupName, teacher});
           });
           return;
         }
         // Neither rule applies / both off: keep as one combined class with all teachers listed.
-        rows.push({day: dayIdx, start, end, className, teacher: teacherList.join(', ')});
+        push({day: dayIdx, start, end, className, teacher: teacherList.join(', ')});
       }
     });
   }
@@ -1283,6 +1297,7 @@ async function commitImport(){
 
   // 3. build session inserts, reading any edits made in the review table, skipping unchecked / exact duplicates
   const toInsert = [];
+  const swimRows = []; // included "Sw" lessons, booked as swimming once their sessions exist
   let skippedDup = 0, skippedUnchecked = 0;
   IMPORT.rows.forEach((r,i)=>{
     const incl = document.getElementById('incl_'+i).checked;
@@ -1293,6 +1308,7 @@ async function commitImport(){
     const teacher = document.getElementById('tch_'+i).value.trim() || null;
     const classId = classIdFor[className] || (STATE.classes.find(c=>c.name.toLowerCase()===className.toLowerCase())||{}).id;
     if(!classId){ return; }
+    if(r.swim) swimRows.push({classId, day: r.day, start, end});
     const dup = STATE.sessions.some(s=>s.class_id===classId && s.day_of_week===r.day && s.start_time.slice(0,5)===start && s.end_time.slice(0,5)===end);
     if(dup){ skippedDup++; return; }
     toInsert.push({school_id: STATE.currentSchoolId, class_id: classId, day_of_week: r.day, start_time:start, end_time:end, teacher});
@@ -1313,9 +1329,23 @@ async function commitImport(){
     }
   }
 
+  const swimTermId = (document.getElementById('importSwimTerm')||{}).value;
+  let swimBooked = 0;
+  if(swimTermId && swimRows.length){
+    await loadAll();
+    if(!await ensureSwimBasics()) return;
+    const picks = {};
+    swimRows.forEach(w=>{
+      const sess = STATE.sessions.find(x=>x.class_id===w.classId && x.day_of_week===w.day && x.start_time.slice(0,5)===w.start && x.end_time.slice(0,5)===w.end);
+      if(sess) picks[w.classId] = sess.id;
+    });
+    if(!await saveSwimPicks(swimTermId, picks)) return;
+    swimBooked = Object.keys(picks).length;
+  }
+
   hideLoading();
-  alert(`Import complete.\n${toInsert.length} sessions created.\n${newClassIds.length} new classes created.\n${newYearGroupIds.length} new year groups created.\n${skippedDup} sessions skipped (already existed).\n${skippedUnchecked} sessions skipped (unchecked).`);
-  IMPORT = { workbook:null, sheetName:null, rows:[], uniqueClasses:[], parseInfo:null };
+  alert(`Import complete.${swimBooked ? `\n${swimBooked} classes booked as swimming in ${(byId(STATE.periods, swimTermId)||{}).name}.` : ''}\n${toInsert.length} sessions created.\n${newClassIds.length} new classes created.\n${newYearGroupIds.length} new year groups created.\n${skippedDup} sessions skipped (already existed).\n${skippedUnchecked} sessions skipped (unchecked).`);
+  IMPORT = { workbook:null, sheetName:null, rows:[], uniqueClasses:[], parseInfo:null, options: IMPORT.options };
   await loadAll();
   goPage('classes');
 
@@ -1925,11 +1955,18 @@ function renderProgrammeSetup(){
       These aren't tied to any term. They're still used as a fallback when a term has no selections of its own — tick the sports you want for each term below to replace them.</div>`));
   }
 
+  const earlierTerms = STATE.periods.filter(p=>p.start_date < currentPeriod.start_date);
   STATE.yearGroups.forEach(yg=>{
     const links = STATE.ygSports.filter(l=>l.year_group_id===yg.id && l.period_id===pid);
     const chosen = links.map(l=>l.sport_id);
     const totalWeeks = links.reduce((sum,l)=>sum+(l.weeks||4),0);
+    // what this year group already did, so Terms 2–3 bring new sports
+    const done = earlierTerms.map(p=>({p, sports: STATE.ygSports.filter(l=>l.year_group_id===yg.id && l.period_id===p.id).map(l=>byId(STATE.sports, l.sport_id)).filter(Boolean)})).filter(d=>d.sports.length);
+    const doneIds = new Set(done.flatMap(d=>d.sports.map(sp=>sp.id)));
+    const repeats = chosen.filter(id=>doneIds.has(id)).map(id=>byId(STATE.sports, id)).filter(Boolean);
     const panel = el(`<div class="panel"><h3>${esc(yg.name)}</h3>
+      ${done.length ? `<p class="hint" style="margin-bottom:8px;">${done.map(d=>`${esc(d.p.name)}: ${esc(d.sports.map(sp=>sp.name).join(', '))}`).join(' · ')}</p>` : ''}
+      ${repeats.length ? `<p style="margin-bottom:8px;"><span class="tag clay">repeats an earlier term: ${esc(repeats.map(sp=>sp.name).join(', '))}</span></p>` : ''}
       <div class="select-multi" id="yg_${yg.id}"></div>
       <div id="wk_${yg.id}" style="margin-top:14px;"></div>
     </div>`);
@@ -2452,25 +2489,29 @@ function renderSecondaryPool(m, period, picks){
   m.appendChild(panel);
 }
 
+/* Makes sure the Swimming sport, the Pool and their link exist; reloads STATE. */
+async function ensureSwimBasics(){
+  let sw = swimSport(), pool = poolFacility();
+  if(!sw){
+    const {data, error} = await sb.from('sports').insert({school_id: STATE.currentSchoolId, name:'Swimming'}).select().single();
+    if(error){ alert('Could not create the Swimming sport: '+error.message); return false; }
+    sw = data;
+  }
+  if(!pool){
+    const {data, error} = await sb.from('facilities').insert({school_id: STATE.currentSchoolId, name:'Pool'}).select().single();
+    if(error){ alert('Could not create the Pool facility: '+error.message); return false; }
+    pool = data;
+  }
+  if(!STATE.sportFacilities.some(l=>l.sport_id===sw.id && l.facility_id===pool.id)){
+    if(!await dbWrite(sb.from('sport_facilities').insert({school_id: STATE.currentSchoolId, sport_id: sw.id, facility_id: pool.id}), 'link pool to swimming')) return false;
+  }
+  await loadAll();
+  return true;
+}
 async function createSwimBasics(){
   showLoading('Setting up the pool…');
-  try{
-    let sw = swimSport(), pool = poolFacility();
-    if(!sw){
-      const {data, error} = await sb.from('sports').insert({school_id: STATE.currentSchoolId, name:'Swimming'}).select().single();
-      if(error){ alert('Could not create the Swimming sport: '+error.message); return; }
-      sw = data;
-    }
-    if(!pool){
-      const {data, error} = await sb.from('facilities').insert({school_id: STATE.currentSchoolId, name:'Pool'}).select().single();
-      if(error){ alert('Could not create the Pool facility: '+error.message); return; }
-      pool = data;
-    }
-    if(!STATE.sportFacilities.some(l=>l.sport_id===sw.id && l.facility_id===pool.id)){
-      await dbWrite(sb.from('sport_facilities').insert({school_id: STATE.currentSchoolId, sport_id: sw.id, facility_id: pool.id}), 'link pool to swimming');
-    }
-    await loadAll(); render();
-  }finally{ hideLoading(); }
+  try{ await ensureSwimBasics(); render(); }
+  finally{ hideLoading(); }
 }
 
 /* ---------------------------------------------------------
