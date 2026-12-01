@@ -1683,6 +1683,8 @@ let CALIMPORT = { holidays:[], terms:[], filename:null, error:null };
 const CAL_MONTHS = {jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
 function calMonthNum(name){ return CAL_MONTHS[(name||'').toLowerCase().slice(0,3)] || null; }
 function calIso(y,m,d){ return `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`; }
+// PDF text runs the holiday name into the month grid ("Prophet Muhammad's Birthday 2 3 4 5 6"); keeps "Day 2"
+function holidayLabel(l){ return (l||'').replace(/\s+\d{1,2}(\s+\d{1,2})+\b.*$/,'').trim(); }
 
 /* Pulls dated public holidays and term start dates out of the plain text
    of an academic calendar PDF. Kept as a pure function so it can be tested
@@ -1696,7 +1698,7 @@ function parseAcademicCalendarText(text){
     if(!mo) continue;
     const day = parseInt(m[1],10);
     if(day<1 || day>31) continue;
-    holidays.push({date: calIso(m[3],mo,day), label: (m[4]||'').trim()});
+    holidays.push({date: calIso(m[3],mo,day), label: holidayLabel(m[4])});
   }
 
   const terms = [];
@@ -2868,13 +2870,30 @@ function renderCalendar(){
   const dayHead = (wk, i)=>{
     const d = new Date(wk+'T00:00:00'); d.setDate(d.getDate()+i);
     const date = isoDay(d), off = STATE.unavailable.find(u=>u.date===date);
-    return `${DAYS[i]} <span class="hint">${date.slice(8)}/${date.slice(5,7)}</span>${off?`<br><span class="tag clay">${esc(off.label||'No school')}</span>`:''}`;
+    return `${DAYS[i]} <span class="hint">${date.slice(8)}/${date.slice(5,7)}</span>${off?`<br><span class="tag clay" style="white-space:normal;">${esc(holidayLabel(off.label)||'No school')}</span>`:''}`;
   };
 
-  weekKeys.forEach((wk, wkIndex)=>{
+  // one week at a time: opens on this week (next week at the weekend, or the next school week in a holiday)
+  const now = new Date(); now.setDate(now.getDate() + (now.getDay()===6 ? 2 : now.getDay()===0 ? 1 : 0));
+  const thisWeek = mondayOf(isoDay(now));
+  const nearest = weekKeys.findIndex(k=>k>=thisWeek);
+  const home = nearest<0 ? weekKeys.length-1 : nearest;
+  let wkIndex = weekKeys.indexOf(STATE._calWeek);
+  if(wkIndex<0) wkIndex = home;
+  STATE._calWeek = weekKeys[wkIndex];
+  window.calGoWeek = function(step){ STATE._calWeek = step ? weekKeys[wkIndex+step] : null; render(); };
+  const fmt = k=>new Date(k+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'});
+
+  weekKeys.slice(wkIndex, wkIndex+1).forEach(wk=>{
     const weekEntries = weeks[wk];
     const slots = [...new Set(weekEntries.map(e=>e._slot))].sort();
-    const wkPanel = el(`<div class="panel ${wkIndex>0?'print-page-break':''}"><h3>Week of ${wk}</h3>
+    const wkPanel = el(`<div class="panel"><div class="toolbar" style="align-items:center;">
+        <button class="btn small secondary" onclick="calGoWeek(-1)" ${wkIndex===0?'disabled':''}>← Previous week</button>
+        <h3 style="margin:0 8px;">Week of ${fmt(wk)}${wk===thisWeek?' · this week':''}</h3>
+        <button class="btn small secondary" onclick="calGoWeek(1)" ${wkIndex===weekKeys.length-1?'disabled':''}>Next week →</button>
+        ${wkIndex===home?'':`<button class="btn small" onclick="calGoWeek(0)">Back to this week</button>`}
+        <span class="hint">${wkIndex+1} of ${weekKeys.length} school weeks</span>
+      </div>
       <div class="cal-wrap"><table class="cal"><thead><tr><th>Time</th>${[0,1,2,3,4].map(i=>`<th>${dayHead(wk,i)}</th>`).join('')}</tr></thead><tbody></tbody></table></div>
     </div>`);
     const tbody = wkPanel.querySelector('tbody');
