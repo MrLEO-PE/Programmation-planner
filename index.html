@@ -832,7 +832,10 @@ function renderImport(){
     return;
   }
 
-  if(!IMPORT.rows.length) return;
+  if(!IMPORT.rows.length){
+    if(IMPORT.workbook) m.appendChild(el(`<div class="conflict-box"><b>No lessons found in this sheet</b>The planner reads a grid with days across the top, the period and time columns just left of Monday, and each lesson as a class on line 1 and teacher(s) on line 2. Pick another sheet above, or upload the "All-staff-PE-timetable" Excel instead.</div>`));
+    return;
+  }
 
   m.appendChild(el(`<div class="panel"><h3>2. Assign year groups</h3>
     <p class="hint">One dropdown per class code found in the sheet. This applies to every session using that class name below.</p>
