@@ -222,6 +222,7 @@ tr:last-child td{border-bottom:none;}
     </div>
     <div id="schoolSwitcher" style="margin-bottom:14px;"></div>
     <button class="navbtn active" data-page="dashboard" onclick="goPage('dashboard')"><span class="num">00</span>Dashboard</button>
+    <button class="navbtn" data-page="cover" onclick="goPage('cover')"><span class="num">00b</span>Cover</button>
     <button class="navbtn" data-page="classes" onclick="goPage('classes')"><span class="num">01</span>Classes &amp; timetable</button>
     <button class="navbtn" data-page="import" onclick="goPage('import')"><span class="num">01b</span>Import from Excel</button>
     <button class="navbtn" data-page="workload" onclick="goPage('workload')"><span class="num">01c</span>Teacher workload</button>
@@ -252,10 +253,10 @@ tr:last-child td{border-bottom:none;}
    for saved uploads), so the rest of the app is unchanged.
    Settings → "Your data" downloads / restores a backup file.
    ========================================================= */
-const TABLES = ['schools','year_groups','classes','pe_sessions','sports','facilities','sport_facilities','periods','unavailable_dates','year_group_sports','programme_entries','import_batches','uploaded_files'];
+const TABLES = ['schools','year_groups','classes','pe_sessions','sports','facilities','sport_facilities','periods','unavailable_dates','year_group_sports','programme_entries','import_batches','uploaded_files','absences','covers'];
 // foreign key column → parent table. Deleting a parent deletes its children,
 // except the links in SET_NULL, which are just cleared.
-const FK = {school_id:'schools', year_group_id:'year_groups', class_id:'classes', session_id:'pe_sessions', sport_id:'sports', facility_id:'facilities', period_id:'periods', import_batch_id:'import_batches'};
+const FK = {school_id:'schools', year_group_id:'year_groups', class_id:'classes', session_id:'pe_sessions', sport_id:'sports', facility_id:'facilities', period_id:'periods', import_batch_id:'import_batches', absence_id:'absences'};
 const SET_NULL = new Set(['classes.year_group_id','pe_sessions.import_batch_id','unavailable_dates.period_id','programme_entries.facility_id']);
 
 let IDB = null;
@@ -408,7 +409,8 @@ let STATE = {
   yearGroups: [], classes: [], sessions: [],
   sports: [], facilities: [], sportFacilities: [],
   periods: [], unavailable: [], ygSports: [],
-  entries: [], importBatches: [], uploadedFiles: []
+  entries: [], importBatches: [], uploadedFiles: [],
+  absences: [], covers: []
 };
 let currentPage = 'dashboard';
 let currentPeriodFilter = null;
@@ -512,11 +514,11 @@ async function loadAll(){
   STATE.school = STATE.schools.find(s=>s.id===sid) || {id:sid, name:''};
   if(!sid){
     STATE.yearGroups=[]; STATE.classes=[]; STATE.sessions=[]; STATE.sports=[]; STATE.facilities=[];
-    STATE.sportFacilities=[]; STATE.periods=[]; STATE.unavailable=[]; STATE.ygSports=[]; STATE.entries=[]; STATE.importBatches=[]; STATE.uploadedFiles=[];
+    STATE.sportFacilities=[]; STATE.periods=[]; STATE.unavailable=[]; STATE.ygSports=[]; STATE.entries=[]; STATE.importBatches=[]; STATE.uploadedFiles=[]; STATE.absences=[]; STATE.covers=[];
     renderSchoolSwitcher();
     return;
   }
-  const [yg, cls, sess, sports, fac, sf, per, unav, ygs, entries, batches, files] = await Promise.all([
+  const [yg, cls, sess, sports, fac, sf, per, unav, ygs, entries, batches, files, absences, covers] = await Promise.all([
     sb.from('year_groups').select('*').eq('school_id', sid),
     sb.from('classes').select('*').eq('school_id', sid),
     fetchAllRows(()=>sb.from('pe_sessions').select('*').eq('school_id', sid)),
@@ -529,8 +531,10 @@ async function loadAll(){
     fetchAllRows(()=>sb.from('programme_entries').select('*').eq('school_id', sid).order('date')),
     sb.from('import_batches').select('*').eq('school_id', sid).order('created_at', {ascending:false}),
     sb.from('uploaded_files').select('*').eq('school_id', sid).order('uploaded_at', {ascending:false}),
+    sb.from('absences').select('*').eq('school_id', sid),
+    sb.from('covers').select('*').eq('school_id', sid),
   ]);
-  const results = {year_groups:yg, classes:cls, pe_sessions:sess, sports:sports, facilities:fac, sport_facilities:sf, periods:per, unavailable_dates:unav, year_group_sports:ygs, programme_entries:entries, import_batches:batches, uploaded_files:files};
+  const results = {year_groups:yg, classes:cls, pe_sessions:sess, sports:sports, facilities:fac, sport_facilities:sf, periods:per, unavailable_dates:unav, year_group_sports:ygs, programme_entries:entries, import_batches:batches, uploaded_files:files, absences, covers};
   const failed = Object.entries(results).filter(([k,v])=>v.error);
   if(failed.length){
     console.error('loadAll: some queries failed', failed);
@@ -550,6 +554,8 @@ async function loadAll(){
   if(!entries.error) STATE.entries = entries.data || [];
   if(!batches.error) STATE.importBatches = batches.data || [];
   if(!files.error) STATE.uploadedFiles = files.data || [];
+  if(!absences.error) STATE.absences = absences.data || [];
+  if(!covers.error) STATE.covers = covers.data || [];
   renderSchoolSwitcher();
 }
 
@@ -602,6 +608,7 @@ function render(){
     swimming: renderSwimming,
     generator: renderGenerator,
     calendar: renderCalendar,
+    cover: renderCover,
     export: renderExport,
     settings: renderSettings,
   };
@@ -2887,7 +2894,8 @@ function renderCalendar(){
   if(STATE._calTeacherFilter){
     entries = entries.filter(e=>{
       const sess = byId(STATE.sessions, e.session_id);
-      return sess && sess.teacher && sess.teacher.trim() === STATE._calTeacherFilter;
+      return sess && sess.teacher && sess.teacher.trim() === STATE._calTeacherFilter
+        || (coverOf(e.date, e.session_id)||{}).cover_teacher === STATE._calTeacherFilter;
     });
   }
 
@@ -2941,6 +2949,7 @@ function renderCalendar(){
           const fac = byId(STATE.facilities, e.facility_id);
           const sessRec = byId(STATE.sessions, e.session_id);
           const teacher = sessRec && sessRec.teacher ? sessRec.teacher.trim() : '';
+          const cover = (coverOf(e.date, e.session_id)||{}).cover_teacher;
           const swim = isSwimEntry(e) && e.status !== 'conflict';
           let rescue = '';
           if(!swim && (e.status === 'conflict' || e.status === 'manual')){
@@ -2966,7 +2975,7 @@ function renderCalendar(){
             }
           }
           return `<div class="status-${swim?'swim':e.status}" style="border-radius:6px;padding:4px 6px;margin-bottom:4px;cursor:pointer;" onclick="editEntry('${e.id}')">
-            <div class="sport">${cls?esc(cls.name):'?'}${teacher?' — '+esc(teacher):''}</div>
+            <div class="sport">${cls?esc(cls.name):'?'}${teacher?' — '+esc(teacher):''}${cover?' → '+esc(cover)+' (cover)':''}</div>
             <div class="fac">${sp?esc(sp.name):'unassigned'}${fac?' · '+esc(fac.name):''}${teacher?'':' · <span style="opacity:.75">no teacher set</span>'}</div>
             ${rescue}
           </div>`;
@@ -3024,6 +3033,182 @@ async function editEntry(id){
   }
   await dbWrite(sb.from('programme_entries').update({sport_id: sportObj?sportObj.id:null, facility_id: facObj?facObj.id:null, status}).eq('id', id), 'update entry');
   await loadAll(); render();
+}
+
+/* ---------------------------------------------------------
+   COVER: a PE teacher is away a day, half a day or a few days;
+   each lesson they miss gets one free PE colleague
+   --------------------------------------------------------- */
+const PART_LABEL = {day:'whole day', am:'morning', pm:'afternoon'};
+const MORNING_ENDS = '12:00'; // half days: morning = lessons that start before noon
+const sameName = (a,b)=>a.toLowerCase()===b.toLowerCase();
+const teaches = (s, name)=>teacherNamesOf(s).some(t=>sameName(t, name));
+const timesOverlap = (a,b)=>a.start_time<b.end_time && b.start_time<a.end_time;
+const weekdayIdx = d=>(new Date(d+'T00:00:00').getDay()+6)%7; // Monday = 0, like day_of_week
+const coverOf = (date, sessId)=>STATE.covers.find(c=>c.date===date && c.session_id===sessId);
+
+// PE staff = whoever leads a lesson (first name in its cell), so a helper only ever written second ("Redha + AT") is never offered as cover
+function peStaff(){
+  return [...new Set(STATE.sessions.map(s=>teacherNamesOf(s)[0]).filter(Boolean))].sort((a,b)=>naturalCollator.compare(a,b));
+}
+function absenceHits(a, date, sess){
+  return a.start_date<=date && date<=a.end_date
+    && (a.part==='day' || (a.part==='am') === (sess.start_time.slice(0,5) < MORNING_ENDS));
+}
+const absenceFor = (date, sess)=>STATE.absences.find(a=>teaches(sess, a.teacher) && absenceHits(a, date, sess));
+const isAway = (name, date, sess)=>STATE.absences.some(a=>sameName(a.teacher, name) && absenceHits(a, date, sess));
+
+// Mon–Fri, inside a term (once terms are set), and not an unavailable date
+function schoolDays(from, to){
+  return dateRange(from, to).filter(d=>{
+    if(weekdayIdx(d)>4) return false;
+    const term = STATE.periods.find(p=>p.start_date<=d && d<=p.end_date);
+    if(STATE.periods.length && !term) return false;
+    return !STATE.unavailable.some(u=>u.date===d && (!u.period_id || (term && u.period_id===term.id)));
+  });
+}
+
+// lessons on this date where at least one of the teachers is away
+function missedLessons(date){
+  return STATE.sessions.filter(s=>s.day_of_week===weekdayIdx(date))
+    .map(sess=>({sess, absent: teacherNamesOf(sess).filter(t=>isAway(t, date, sess))}))
+    .filter(x=>x.absent.length)
+    .sort((a,b)=>a.sess.start_time.localeCompare(b.sess.start_time));
+}
+
+// in school, not teaching PE at that time, not already covering another lesson then
+function canCover(name, date, sess, ignoreCoverId){
+  if(isAway(name, date, sess)) return false;
+  if(STATE.sessions.some(s=>s.day_of_week===sess.day_of_week && timesOverlap(s, sess) && teaches(s, name))) return false;
+  return !STATE.covers.some(c=>c.id!==ignoreCoverId && c.date===date && c.cover_teacher && sameName(c.cover_teacher, name)
+    && timesOverlap(byId(STATE.sessions, c.session_id) || {}, sess));
+}
+
+// the free colleague with the fewest covers so far, then the lightest day
+function suggestCover(date, sess, ignoreCoverId){
+  const covers = n=>STATE.covers.filter(c=>c.cover_teacher && sameName(c.cover_teacher, n)).length;
+  const dayLoad = n=>STATE.sessions.filter(s=>s.day_of_week===sess.day_of_week && teaches(s, n)).length;
+  return peStaff().filter(n=>canCover(n, date, sess, ignoreCoverId))
+    .sort((a,b)=>covers(a)-covers(b) || dayLoad(a)-dayLoad(b))[0] || null;
+}
+
+// every missed lesson on these dates gets a cover: new ones, and ones whose cover is now away or busy.
+// A lesson set to "no cover" by hand is left alone.
+async function fillCovers(dates){
+  for(const date of dates) for(const {sess} of missedLessons(date)){
+    const c = coverOf(date, sess.id);
+    if(c && (!c.cover_teacher || canCover(c.cover_teacher, date, sess, c.id))) continue;
+    const pick = suggestCover(date, sess, c && c.id);
+    if(c){
+      if(!await dbWrite(pick ? sb.from('covers').update({cover_teacher: pick}).eq('id', c.id) : sb.from('covers').delete().eq('id', c.id), 'reassign cover')) return;
+      if(pick) c.cover_teacher = pick; else STATE.covers = STATE.covers.filter(x=>x!==c);
+    } else if(pick){
+      const {data, error} = await sb.from('covers').insert({school_id: STATE.currentSchoolId, date, session_id: sess.id, cover_teacher: pick, absence_id: absenceFor(date, sess).id}).select().single();
+      if(error){ alert('Could not save cover: '+error.message); return; }
+      STATE.covers.push(data);
+    }
+  }
+}
+
+async function addAbsence(){
+  const v = id=>document.getElementById(id).value;
+  const teacher = v('absTeacher'), from = v('absFrom'), to = v('absTo') || v('absFrom'), part = v('absPart'), reason = v('absReason').trim();
+  if(!teacher || !from || to<from){ alert('Pick a teacher and a valid From / To date.'); return; }
+  showLoading('Finding cover…');
+  try{
+    if(!await dbWrite(sb.from('absences').insert({school_id: STATE.currentSchoolId, teacher, start_date: from, end_date: to, part, reason}), 'add absence')) return;
+    await loadAll();
+    await fillCovers(schoolDays(from, to));
+    await loadAll(); render();
+  }finally{ hideLoading(); }
+}
+
+async function setCover(date, sessId, name){
+  const c = coverOf(date, sessId);
+  if(c) await dbWrite(sb.from('covers').update({cover_teacher: name || null}).eq('id', c.id), 'change cover');
+  else await dbWrite(sb.from('covers').insert({school_id: STATE.currentSchoolId, date, session_id: sessId, cover_teacher: name || null, absence_id: absenceFor(date, byId(STATE.sessions, sessId)).id}), 'set cover');
+  await loadAll(); render();
+}
+
+function copyCoverText(btn){
+  const ta = btn.parentElement.querySelector('textarea');
+  const done = ()=>{ btn.textContent = 'Copied ✓'; };
+  (navigator.clipboard ? navigator.clipboard.writeText(ta.value) : Promise.reject())
+    .then(done, ()=>{ ta.select(); document.execCommand('copy'); done(); });
+}
+
+function coverDayPanel(date){
+  const lessons = missedLessons(date);
+  const away = STATE.absences.filter(a=>a.start_date<=date && date<=a.end_date)
+    .map(a=>`${a.teacher} (${PART_LABEL[a.part]}${a.reason ? ', '+a.reason : ''})`);
+  const cls = s=>(byId(STATE.classes, s.class_id)||{}).name || '?';
+  const time = s=>s.start_time.slice(0,5)+'–'+s.end_time.slice(0,5);
+  const space = s=>{
+    const e = STATE.entries.find(x=>x.date===date && x.session_id===s.id);
+    return e ? [(byId(STATE.sports, e.sport_id)||{}).name, (byId(STATE.facilities, e.facility_id)||{}).name].filter(Boolean).join(' · ') : '';
+  };
+  const label = new Date(date+'T00:00:00').toLocaleDateString(undefined, {weekday:'long', day:'numeric', month:'long'});
+  const text = [`PE cover · ${label}`, `Away: ${away.join(', ')}`, '',
+    ...lessons.map(({sess, absent})=>`${time(sess)}  ${cls(sess)} (${absent.join(' + ')}) → ${(coverOf(date, sess.id)||{}).cover_teacher || 'NO COVER'}${space(sess) ? '  · '+space(sess) : ''}`),
+  ].join('\n');
+  const panel = el(`<div class="panel"><h3>${esc(label)}</h3><p class="hint">Away: ${esc(away.join(' · '))}</p>
+    ${lessons.length
+      ? `<table><thead><tr><th>Time</th><th>Class</th><th>Away</th><th>Space</th><th>Covered by</th></tr></thead><tbody></tbody></table>`
+      : `<p class="hint">No PE lessons to cover.</p>`}
+    <div style="margin-top:14px;"><textarea readonly rows="${text.split('\n').length}" style="width:100%;font:inherit;font-size:13px;">${esc(text)}</textarea>
+      <button class="btn small secondary" style="margin-top:6px;" onclick="copyCoverText(this)">Copy message</button></div>
+  </div>`);
+  const tbody = panel.querySelector('tbody');
+  lessons.forEach(({sess, absent})=>{
+    const c = coverOf(date, sess.id), cur = c && c.cover_teacher;
+    const free = peStaff().filter(n=>canCover(n, date, sess, c && c.id));
+    const stale = cur && !free.some(n=>sameName(n, cur));
+    const opts = [`<option value="">— no cover —</option>`,
+      ...(stale ? [`<option selected>${esc(cur)}</option>`] : []),
+      ...free.map(n=>`<option ${cur && sameName(n, cur) ? 'selected' : ''}>${esc(n)}</option>`)].join('');
+    const flag = stale ? 'away or busy then' : !cur ? (free.length ? 'not covered' : 'nobody free') : '';
+    tbody.appendChild(el(`<tr><td class="mono">${time(sess)}</td><td><b>${esc(cls(sess))}</b></td><td>${esc(absent.join(' + '))}</td>
+      <td>${esc(space(sess)) || '<span class="hint">—</span>'}</td>
+      <td><select onchange="setCover('${date}','${sess.id}', this.value)">${opts}</select>${flag ? `<br><span class="tag clay">${flag}</span>` : ''}</td></tr>`));
+  });
+  return panel;
+}
+
+function renderCover(){
+  const m = document.getElementById('main');
+  m.appendChild(el(head('Day to day','Cover','When a PE teacher is away, add it here. Each lesson they miss gets a free PE colleague: the one with the fewest covers so far. Check the list, change any name, then copy the message to share.')));
+  const staff = peStaff();
+  if(!staff.length){ m.appendChild(el(`<div class="empty">No teachers yet. Import your timetable first.</div>`)); return; }
+  const today = isoDay(new Date());
+  m.appendChild(el(`<div class="panel"><h3>Add an absence</h3><div class="row">
+    <div class="field"><label>Teacher</label><select id="absTeacher">${staff.map(t=>`<option>${esc(t)}</option>`).join('')}</select></div>
+    <div class="field"><label>From</label><input type="date" id="absFrom" value="${today}" onchange="const t=document.getElementById('absTo'); if(t.value<this.value) t.value=this.value;"></div>
+    <div class="field"><label>To</label><input type="date" id="absTo" value="${today}"></div>
+    <div class="field"><label>Away for</label><select id="absPart">
+      <option value="day">Whole day</option><option value="am">Morning (lessons before 12:00)</option><option value="pm">Afternoon (lessons from 12:00)</option></select></div>
+    <div class="field"><label>Reason (optional)</label><input type="text" id="absReason" placeholder="e.g. sick, course"></div>
+    <button class="btn" style="align-self:flex-end;" onclick="addAbsence()">Add and find cover</button>
+  </div><p class="hint">A few days: set From and To. Weekends, holidays and days outside your terms are skipped.</p></div>`));
+
+  const dates = [...new Set(STATE.absences.flatMap(a=>schoolDays(a.start_date, a.end_date)))].sort();
+  const upcoming = dates.filter(d=>d>=today), past = dates.filter(d=>d<today).reverse();
+  if(!upcoming.length) m.appendChild(el(`<div class="empty">Nobody is away from today on.</div>`));
+  upcoming.forEach(d=>m.appendChild(coverDayPanel(d)));
+  if(past.length){
+    const box = el(`<details class="panel"><summary>Past cover (${past.length} day${past.length>1?'s':''})</summary></details>`);
+    past.forEach(d=>box.appendChild(coverDayPanel(d)));
+    m.appendChild(box);
+  }
+
+  if(STATE.absences.length){
+    const tally = staff.map(n=>`${n} ${STATE.covers.filter(c=>c.cover_teacher && sameName(c.cover_teacher, n)).length}`).join(' · ');
+    const list = el(`<div class="panel"><h3>All absences</h3><p class="hint">Covers so far: ${esc(tally)}</p>
+      <table><thead><tr><th>Teacher</th><th>From</th><th>To</th><th>Away for</th><th>Reason</th><th></th></tr></thead><tbody></tbody></table></div>`);
+    [...STATE.absences].sort((a,b)=>b.start_date.localeCompare(a.start_date)).forEach(a=>list.querySelector('tbody').appendChild(el(`<tr>
+      <td><b>${esc(a.teacher)}</b></td><td class="mono">${a.start_date}</td><td class="mono">${a.end_date}</td><td>${PART_LABEL[a.part]}</td><td>${esc(a.reason)}</td>
+      <td><button class="btn small danger" onclick="deleteRow('absences','${a.id}')">Delete</button></td></tr>`)));
+    m.appendChild(list);
+  }
 }
 
 /* ---------------------------------------------------------
