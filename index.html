@@ -251,7 +251,7 @@ tr:last-child td{border-bottom:none;}
    for saved uploads), so the rest of the app is unchanged.
    Settings → "Your data" downloads / restores a backup file.
    ========================================================= */
-const TABLES = ['schools','year_groups','classes','pe_sessions','sports','facilities','sport_facilities','periods','unavailable_dates','year_group_sports','programme_entries','import_batches','uploaded_files','absences','covers','lesson_sports'];
+const TABLES = ['schools','year_groups','classes','pe_sessions','sports','facilities','sport_facilities','periods','unavailable_dates','year_group_sports','programme_entries','import_batches','uploaded_files','absences','covers','lesson_sports','weather'];
 // foreign key column → parent table. Deleting a parent deletes its children,
 // except the links in SET_NULL, which are just cleared.
 const FK = {school_id:'schools', year_group_id:'year_groups', class_id:'classes', session_id:'pe_sessions', sport_id:'sports', facility_id:'facilities', period_id:'periods', import_batch_id:'import_batches', absence_id:'absences'};
@@ -408,7 +408,7 @@ let STATE = {
   sports: [], facilities: [], sportFacilities: [],
   periods: [], unavailable: [], ygSports: [],
   entries: [], importBatches: [], uploadedFiles: [],
-  absences: [], covers: [], picks: []
+  absences: [], covers: [], picks: [], weather: []
 };
 let currentPage = 'dashboard';
 let currentPeriodFilter = null;
@@ -512,11 +512,11 @@ async function loadAll(){
   STATE.school = STATE.schools.find(s=>s.id===sid) || {id:sid, name:''};
   if(!sid){
     STATE.yearGroups=[]; STATE.classes=[]; STATE.sessions=[]; STATE.sports=[]; STATE.facilities=[];
-    STATE.sportFacilities=[]; STATE.periods=[]; STATE.unavailable=[]; STATE.ygSports=[]; STATE.entries=[]; STATE.importBatches=[]; STATE.uploadedFiles=[]; STATE.absences=[]; STATE.covers=[]; STATE.picks=[];
+    STATE.sportFacilities=[]; STATE.periods=[]; STATE.unavailable=[]; STATE.ygSports=[]; STATE.entries=[]; STATE.importBatches=[]; STATE.uploadedFiles=[]; STATE.absences=[]; STATE.covers=[]; STATE.picks=[]; STATE.weather=[];
     renderSchoolSwitcher();
     return;
   }
-  const [yg, cls, sess, sports, fac, sf, per, unav, ygs, entries, batches, files, absences, covers, picks] = await Promise.all([
+  const [yg, cls, sess, sports, fac, sf, per, unav, ygs, entries, batches, files, absences, covers, picks, weather] = await Promise.all([
     sb.from('year_groups').select('*').eq('school_id', sid),
     sb.from('classes').select('*').eq('school_id', sid),
     fetchAllRows(()=>sb.from('pe_sessions').select('*').eq('school_id', sid)),
@@ -532,8 +532,9 @@ async function loadAll(){
     sb.from('absences').select('*').eq('school_id', sid),
     sb.from('covers').select('*').eq('school_id', sid),
     sb.from('lesson_sports').select('*').eq('school_id', sid),
+    sb.from('weather').select('*').eq('school_id', sid),
   ]);
-  const results = {year_groups:yg, classes:cls, pe_sessions:sess, sports:sports, facilities:fac, sport_facilities:sf, periods:per, unavailable_dates:unav, year_group_sports:ygs, programme_entries:entries, import_batches:batches, uploaded_files:files, absences, covers, lesson_sports:picks};
+  const results = {year_groups:yg, classes:cls, pe_sessions:sess, sports:sports, facilities:fac, sport_facilities:sf, periods:per, unavailable_dates:unav, year_group_sports:ygs, programme_entries:entries, import_batches:batches, uploaded_files:files, absences, covers, lesson_sports:picks, weather};
   const failed = Object.entries(results).filter(([k,v])=>v.error);
   if(failed.length){
     console.error('loadAll: some queries failed', failed);
@@ -556,6 +557,7 @@ async function loadAll(){
   if(!absences.error) STATE.absences = absences.data || [];
   if(!covers.error) STATE.covers = covers.data || [];
   if(!picks.error) STATE.picks = picks.data || [];
+  if(!weather.error) STATE.weather = weather.data || [];
   renderSchoolSwitcher();
 }
 
@@ -734,9 +736,11 @@ function renderDashboard(){
 
   const today = isoDay(new Date());
   const missed = STATE.absences.length && schoolDays(today, today).length ? missedLessons(today) : [];
-  if(missed.length){
+  const wx = STATE.weather.filter(w=>w.date===today), moved = wx.length ? weatherMoves(today) : [];
+  if(missed.length || wx.length){
     const open = missed.filter(x=>!(coverOf(today, x.sess.id)||{}).cover_teacher).length;
-    m.appendChild(el(`<div class="panel"><h3>Today</h3><p>${missed.length} lesson${missed.length>1?'s':''} to cover${open ? `, <b>${open} not covered yet</b>` : ', all covered'}.</p>
+    m.appendChild(el(`<div class="panel"><h3>Today</h3>${missed.length ? `<p>${missed.length} lesson${missed.length>1?'s':''} to cover${open ? `, <b>${open} not covered yet</b>` : ', all covered'}.</p>` : ''}
+      ${wx.length ? `<p>${esc(wx.map(w=>WEATHER_LABEL[w.kind]+' ('+PART_LABEL[w.part]+')').join(', '))}: ${moved.length} lesson${moved.length===1?'':'s'} move to a safe area${moved.some(x=>!x.to) ? `, <b>${moved.filter(x=>!x.to).length} with nowhere free</b>` : ''}.</p>` : ''}
       <button class="btn small" style="margin-top:8px;" onclick="goPage('cover')">Open Cover →</button></div>`));
   }
 
@@ -1601,7 +1605,7 @@ async function deleteRow(table, id){
    --------------------------------------------------------- */
 function renderSports(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('Step 3 · Programme','Sports &amp; areas','Each sport and the areas it can use. Groups on at the same time are spread across them, first area first.')));
+  m.appendChild(el(head('Step 3 · Programme','Sports &amp; areas','Each sport and the areas it can use, best first. The next ones are backups: used when the best are taken, or when bad weather closes them (Cover → Weather alert). Use ↑ to move an area up.')));
   const facOptions = STATE.facilities.map(f=>`<label class="chip" style="cursor:pointer;"><input type="checkbox" value="${f.id}" style="margin-right:6px;">${esc(f.name)}</label>`).join('');
   const panel = el(`<div class="panel"><h3>Add a sport</h3>
     <div class="field" style="max-width:320px;margin-bottom:10px;"><label>Sport name</label><input type="text" id="newSportName" placeholder="e.g. Basketball"></div>
@@ -1617,9 +1621,9 @@ function renderSports(){
   if(STATE.sports.length===0){ tbody.appendChild(el(`<tr><td colspan="3" class="empty">No sports yet.</td></tr>`)); }
   STATE.sports.forEach(sp=>{
     const links = STATE.sportFacilities.filter(l=>l.sport_id===sp.id);
-    const facHtml = links.map(l=>{
+    const facHtml = links.map((l,i)=>{
       const f = byId(STATE.facilities, l.facility_id);
-      return `<span class="pill">${f?esc(f.name):'?'} <button onclick="deleteRow('sport_facilities','${l.id}')">✕</button></span>`;
+      return `<span class="pill" title="${f ? esc(AREA_KINDS[areaKind(f)]) : ''}">${i+1}. ${f?esc(f.name):'?'}${f && areaKind(f)!=='indoor' ? ` <span class="hint">${areaKind(f)}</span>` : ''}${i ? ` <button title="Move up" onclick="moveAreaUp('${sp.id}', ${i})">↑</button>` : ''} <button onclick="deleteRow('sport_facilities','${l.id}')">✕</button></span>`;
     }).join('') || '<span class="hint">no facility linked</span>';
     const unlinked = STATE.facilities.filter(f=>!links.some(l=>l.facility_id===f.id));
     tbody.appendChild(el(`<tr>
@@ -1657,23 +1661,34 @@ function renderFacilities(){
   const panel = el(`<div class="panel"><h3>Add a facility</h3>
     <div class="row">
       <div class="field"><label>Facility name</label><input type="text" id="newFacName" placeholder="e.g. Sports Hall"></div>
+      <div class="field"><label>In bad weather</label><select id="newFacKind">${Object.entries(AREA_KINDS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div>
       <button class="btn" style="align-self:flex-end;" onclick="addFacility()">Add facility</button>
     </div></div>`);
   m.appendChild(panel);
-  const listPanel = el(`<div class="panel"><h3>Facilities (${STATE.facilities.length})</h3><table><thead><tr><th>Name</th><th>Used by</th><th></th></tr></thead><tbody id="facBody"></tbody></table></div>`);
+  const listPanel = el(`<div class="panel"><h3>Areas (${STATE.facilities.length})</h3><p class="hint">In bad weather: rain closes outdoor areas, a storm closes covered ones too (Cover → Weather alert). Areas you haven't set are guessed from their name.</p><table><thead><tr><th>Name</th><th>In bad weather</th><th>Used by</th><th></th></tr></thead><tbody id="facBody"></tbody></table></div>`);
   m.appendChild(listPanel);
   const tbody = listPanel.querySelector('#facBody');
   if(STATE.facilities.length===0){ tbody.appendChild(el(`<tr><td colspan="3" class="empty">No facilities yet.</td></tr>`)); }
   STATE.facilities.forEach(f=>{
     const usedBy = STATE.sportFacilities.filter(l=>l.facility_id===f.id).map(l=>byId(STATE.sports,l.sport_id)?.name).filter(Boolean);
-    tbody.appendChild(el(`<tr><td><b>${esc(f.name)}</b></td><td>${usedBy.length?esc(usedBy.join(', ')):'<span class="hint">not linked yet</span>'}</td>
+    const kindSel = `<select onchange="setAreaKind('${f.id}', this.value)">${Object.entries(AREA_KINDS).map(([k,v])=>`<option value="${k}" ${areaKind(f)===k?'selected':''}>${v}</option>`).join('')}</select>${f.kind ? '' : ' <span class="hint">guessed</span>'}`;
+    tbody.appendChild(el(`<tr><td><b>${esc(f.name)}</b></td><td>${kindSel}</td><td>${usedBy.length?esc(usedBy.join(', ')):'<span class="hint">not linked yet</span>'}</td>
       <td><button class="btn small danger" onclick="deleteRow('facilities','${f.id}')">Delete</button></td></tr>`));
   });
+}
+// swap an area with the one above it in a sport's list (best first)
+async function moveAreaUp(sportId, i){
+  const names = STATE.sportFacilities.filter(l=>l.sport_id===sportId).map(l=>(byId(STATE.facilities, l.facility_id)||{}).name).filter(Boolean);
+  [names[i-1], names[i]] = [names[i], names[i-1]];
+  showLoading('Saving…');
+  try{ await saveSportAreas(byId(STATE.sports, sportId).name, names); await loadAll(); }
+  finally{ hideLoading(); }
+  render();
 }
 async function addFacility(){
   const name = document.getElementById('newFacName').value.trim();
   if(!name) return;
-  if(!await dbWrite(sb.from('facilities').insert({school_id: STATE.currentSchoolId, name}), 'add facility')) return;
+  if(!await dbWrite(sb.from('facilities').insert({school_id: STATE.currentSchoolId, name, kind: document.getElementById('newFacKind').value}), 'add facility')) return;
   await loadAll(); render();
 }
 
@@ -2173,7 +2188,7 @@ function downloadProgrammeTemplate(){
   const prog = [['The sports each year group learns. "Whole year" rows hold the year\'s list (add T1, T2… to keep a sport for that term, e.g. "Athletics T3"); a term row gives that term its own list instead. A "Year 8 Girls" row gives that group its own list. Then pick each lesson\'s sport on the Programme page, or leave it on Auto.'], [],
     ['Year', 'Term', 'Sports'],
     ...STATE.yearGroups.flatMap(yg=>['', ...groupsOf(yg.id)].flatMap(g=>[{id:YEAR, name:'Whole year'}, ...terms].map(p=>[g ? yg.name+' '+g : yg.name, p.name, listText(yg.id, p.id, g)])))];
-  const areas = [['Each sport and the areas it can use, separated by commas. Groups on at the same time are spread across them.'], [],
+  const areas = [['Each sport and the areas it can use, best first, separated by commas. The next ones are backups: used when the best are taken or closed by bad weather.'], [],
     ['Sport', 'Areas'],
     ...STATE.sports.map(sp=>[sp.name, STATE.sportFacilities.filter(l=>l.sport_id===sp.id).map(l=>(byId(STATE.facilities, l.facility_id)||{}).name).filter(Boolean).join(', ')])];
   const sheet = (rows, widths)=>{ const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = widths.map(wch=>({wch})); return ws; };
@@ -2194,7 +2209,7 @@ function renderProgrammeSetup(){
     <div class="row" style="align-items:center;"><input type="file" accept=".xlsx,.xls,.csv" onchange="importProgrammeSheet(this)">
       <button class="btn secondary small" onclick="downloadProgrammeTemplate()">Download the sheet to fill in</button></div>
     <p class="hint" style="margin-top:10px;">Tab <b>Programme</b>: Year, Term, Sports. Term is "Whole year" for the year's list, or a term's name for that term's own list. "Athletics T3" keeps Athletics for Term 3; a "Year 8 Girls" row gives that group its own list.<br>
-    Tab <b>Areas</b>: Sport, Areas, e.g. "Football | Field 1, Field 2".</p></div>`));
+    Tab <b>Areas</b>: Sport, Areas, best first, e.g. "Football | Field 1, Field 2, MPH 1" (MPH 1 as the backup).</p></div>`));
 
   const terms = termsInOrder();
   if(STATE._setupPeriodId!==YEAR && !byId(STATE.periods, STATE._setupPeriodId)) STATE._setupPeriodId = YEAR;
@@ -2991,10 +3006,14 @@ function renderCalendar(){
   window.calGoWeek = function(step){ STATE._calWeek = step ? weekKeys[wkIndex+step] : null; render(); };
   const fmt = k=>new Date(k+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'});
 
-  weekKeys.slice(wkIndex, wkIndex+1).forEach(wk=>{
+  const wxMoves = {}; // date -> that day's weather moves
+  const moveOf = e=>e.id && (wxMoves[e.date] ||= weatherMoves(e.date)).find(m=>m.entry.id===e.id);
+  // printing the full calendar shows every week; on screen, one week at a time
+  (STATE._calAllWeeks ? weekKeys : weekKeys.slice(wkIndex, wkIndex+1)).forEach((wk, i)=>{
     const weekEntries = weeks[wk];
     const slots = [...new Set(weekEntries.map(e=>e._slot))].sort();
-    const wkPanel = el(`<div class="panel"><div class="toolbar" style="align-items:center;">
+    const wkPanel = el(STATE._calAllWeeks ? `<div class="panel ${i?'print-page-break':''}"><h3>Week of ${fmt(wk)}</h3>
+      <div class="cal-wrap"><table class="cal"><thead><tr><th>Time</th>${[0,1,2,3,4].map(i=>`<th>${dayHead(wk,i)}</th>`).join('')}</tr></thead><tbody></tbody></table></div></div>` : `<div class="panel"><div class="toolbar" style="align-items:center;">
         <button class="btn small secondary" onclick="calGoWeek(-1)" ${wkIndex===0?'disabled':''}>← Previous week</button>
         <h3 style="margin:0 8px;">Week of ${fmt(wk)}${wk===thisWeek?' · this week':''}</h3>
         <button class="btn small secondary" onclick="calGoWeek(1)" ${wkIndex===weekKeys.length-1?'disabled':''}>Next week →</button>
@@ -3045,7 +3064,7 @@ function renderCalendar(){
           }
           return `<div class="status-${swim?'swim':e.status}" style="border-radius:6px;padding:4px 6px;margin-bottom:4px;${e.id?`cursor:pointer;" onclick="editEntry('${e.id}')"`:'"'}>
             <div class="sport">${cls?esc(cls.name):'?'}${teacher?' — '+esc(teacher):''}${cover?' → '+esc(cover)+' (cover)':''}</div>
-            <div class="fac">${sp?esc(sp.name):e.id?'unassigned':'no sport yet'}${fac?' · '+esc(fac.name):''}${teacher?'':' · <span style="opacity:.75">no teacher set</span>'}</div>
+            <div class="fac">${sp?esc(sp.name):e.id?'unassigned':'no sport yet'}${fac?' · '+esc(fac.name):''}${(mv=>mv ? ` → <b>${mv.to ? esc(mv.to.name) : 'no safe area'}</b> (${mv.weather})` : '')(moveOf(e))}${teacher?'':' · <span style="opacity:.75">no teacher set</span>'}</div>
             ${rescue}
           </div>`;
         }).join('');
@@ -3206,6 +3225,46 @@ function copyCoverText(btn){
     .then(done, ()=>{ ta.select(); document.execCommand('copy'); done(); });
 }
 
+/* ---- Weather: rain closes outdoor areas, a storm closes covered ones too ---- */
+const AREA_KINDS = {indoor:'Indoor', covered:'Covered — fine in rain, closed in a storm', outdoor:'Outdoor — closed in rain and storms'};
+const WEATHER_LABEL = {rain:'Rain', storm:'Storm'};
+// shortcut: an area with no type set is guessed from its name; set it on the All areas tab when the guess is wrong
+const areaKind = f=>f.kind || (/field|pitch|track|oval|grass|turf|outdoor|playground/i.test(f.name) ? 'outdoor' : 'indoor');
+const closedBy = (f, weather)=>weather==='storm' ? areaKind(f)!=='indoor' : areaKind(f)==='outdoor';
+// the worst weather at this lesson's time on this date ('storm' beats 'rain'), or null
+function weatherAt(date, sess){
+  const hits = STATE.weather.filter(w=>w.date===date && (w.part==='day' || (w.part==='am')===(sess.start_time.slice(0,5) < MORNING_ENDS)));
+  return hits.some(w=>w.kind==='storm') ? 'storm' : hits.length ? 'rain' : null;
+}
+/* Lessons on this date whose area the weather closes, each with a safe area to go to: the sport's own areas first,
+   best first, then any free indoor area; to = null when nothing safe is free. Older year groups choose first. */
+function weatherMoves(date){
+  if(!STATE.weather.some(w=>w.date===date)) return [];
+  const sessOf = e=>byId(STATE.sessions, e.session_id);
+  const day = STATE.entries.filter(e=>e.date===date && e.facility_id && sessOf(e));
+  const moving = day.filter(e=>{ const w = weatherAt(date, sessOf(e)), f = byId(STATE.facilities, e.facility_id); return w && f && closedBy(f, w); });
+  const taken = day.filter(e=>!moving.includes(e)).map(e=>({s: sessOf(e), f: e.facility_id}));
+  const year = e=>yearNumOf(byId(STATE.classes, e.class_id) || {});
+  return moving.sort((a,b)=>sessOf(a).start_time.localeCompare(sessOf(b).start_time) || year(b)-year(a)).map(e=>{
+    const s = sessOf(e), w = weatherAt(date, s);
+    const own = STATE.sportFacilities.filter(l=>l.sport_id===e.sport_id).map(l=>byId(STATE.facilities, l.facility_id)).filter(Boolean);
+    const indoor = STATE.facilities.filter(f=>areaKind(f)==='indoor' && !own.includes(f) && !/pool/i.test(f.name)); // no dry lesson in the pool
+    const to = [...own, ...indoor].find(f=>!closedBy(f, w) && !taken.some(t=>t.f===f.id && timesOverlap(t.s, s)));
+    if(to) taken.push({s, f: to.id});
+    return {entry: e, sess: s, weather: w, from: byId(STATE.facilities, e.facility_id), to: to || null};
+  });
+}
+async function addWeather(){
+  const v = id=>document.getElementById(id).value;
+  if(!v('wxDate')){ alert('Pick a date.'); return; }
+  if(!await dbWrite(sb.from('weather').insert({school_id: STATE.currentSchoolId, date: v('wxDate'), part: v('wxPart'), kind: v('wxKind'), note: v('wxNote').trim()}), 'add weather alert')) return;
+  await loadAll(); render();
+}
+async function setAreaKind(id, kind){
+  if(!await dbWrite(sb.from('facilities').update({kind}).eq('id', id), 'set area type')) return;
+  await loadAll(); render();
+}
+
 function coverDayPanel(date){
   const lessons = missedLessons(date);
   const away = STATE.absences.filter(a=>a.start_date<=date && date<=a.end_date)
@@ -3217,18 +3276,31 @@ function coverDayPanel(date){
     return e ? [(byId(STATE.sports, e.sport_id)||{}).name, (byId(STATE.facilities, e.facility_id)||{}).name].filter(Boolean).join(' · ') : '';
   };
   const label = new Date(date+'T00:00:00').toLocaleDateString(undefined, {weekday:'long', day:'numeric', month:'long'});
-  const text = [`PE cover · ${label}`, `Away: ${away.join(', ')}`, '',
-    ...lessons.map(({sess, absent})=>`${time(sess)}  ${cls(sess)} (${absent.join(' + ')}) → ${(coverOf(date, sess.id)||{}).cover_teacher || 'NO COVER'}${space(sess) ? '  · '+space(sess) : ''}`),
+  const alerts = STATE.weather.filter(w=>w.date===date), moves = weatherMoves(date);
+  const wxLine = alerts.map(w=>`${WEATHER_LABEL[w.kind]} (${PART_LABEL[w.part]}${w.note ? ', '+w.note : ''})`).join(', ');
+  const sportOf = e=>(byId(STATE.sports, e.sport_id)||{}).name || '';
+  const goTo = mv=>mv.to ? mv.to.name : 'NO SAFE AREA FREE: stay inside';
+  const text = [`PE · ${label}`,
+    ...(away.length ? [`Away: ${away.join(', ')}`, '',
+      ...lessons.map(({sess, absent})=>`${time(sess)}  ${cls(sess)} (${absent.join(' + ')}) → ${(coverOf(date, sess.id)||{}).cover_teacher || 'NO COVER'}${space(sess) ? '  · '+space(sess) : ''}`)] : []),
+    ...(alerts.length ? [...(away.length ? [''] : []), `${wxLine}: change of area`,
+      ...(moves.length ? moves.map(mv=>`${time(mv.sess)}  ${cls(mv.sess)} (${mv.sess.teacher||'?'}) ${sportOf(mv.entry)}: ${mv.from.name} → ${goTo(mv)}`) : ['No lesson is in an area this closes.'])] : []),
   ].join('\n');
-  const panel = el(`<div class="panel"><h3>${esc(label)}</h3><p class="hint">Away: ${esc(away.join(' · '))}</p>
+  const panel = el(`<div class="panel"><h3>${esc(label)}</h3>
+    ${away.length ? `<p class="hint">Away: ${esc(away.join(' · '))}</p>
     ${lessons.length
       ? `<table><thead><tr><th>Time</th><th>Class</th><th>Away</th><th>Space</th><th>Covered by</th></tr></thead><tbody></tbody></table>`
-      : `<p class="hint">No PE lessons to cover.</p>`}
+      : `<p class="hint">No PE lessons to cover.</p>`}` : ''}
+    ${alerts.length ? `<p style="margin-top:${away.length?14:0}px;"><b>${esc(wxLine)}</b></p>
+    ${moves.length ? `<table class="wx"><thead><tr><th>Time</th><th>Class</th><th>Teacher</th><th>Sport</th><th>Was in</th><th>Goes to</th></tr></thead><tbody>
+      ${moves.map(mv=>`<tr><td class="mono">${time(mv.sess)}</td><td><b>${esc(cls(mv.sess))}</b></td><td>${esc(mv.sess.teacher||'')}</td><td>${esc(sportOf(mv.entry))}</td>
+        <td>${esc(mv.from.name)}</td><td>${mv.to ? `<b>${esc(mv.to.name)}</b>` : '<span class="tag clay">nothing safe free</span>'}</td></tr>`).join('')}</tbody></table>`
+      : `<p class="hint">${STATE.entries.some(e=>e.date===date) ? 'No lesson is in an area this closes.' : 'Build the programme first, so lessons have areas.'}</p>`}` : ''}
     <div style="margin-top:14px;"><textarea readonly rows="${text.split('\n').length}" style="width:100%;font:inherit;font-size:13px;">${esc(text)}</textarea>
       <button class="btn small secondary" style="margin-top:6px;" onclick="copyCoverText(this)">Copy message</button></div>
   </div>`);
-  const tbody = panel.querySelector('tbody');
-  lessons.forEach(({sess, absent})=>{
+  const tbody = away.length && panel.querySelector('tbody');
+  if(tbody) lessons.forEach(({sess, absent})=>{
     const c = coverOf(date, sess.id), cur = c && c.cover_teacher;
     const free = peStaff().filter(n=>canCover(n, date, sess, c && c.id));
     const stale = cur && !free.some(n=>sameName(n, cur));
@@ -3245,7 +3317,7 @@ function coverDayPanel(date){
 
 function renderCover(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('Day to day','Cover','When a PE teacher is away, add it here. Each lesson they miss gets a free PE colleague: the one with the fewest covers so far. Check the list, change any name, then copy the message to share.')));
+  m.appendChild(el(head('Day to day','Cover','When a PE teacher is away, add it here: each lesson they miss gets a free PE colleague, the one with the fewest covers so far. On a rainy or stormy day, add a weather alert: lessons in areas it closes get a safe area. Check the list, then copy the message to share.')));
   const staff = peStaff();
   if(!staff.length){ m.appendChild(el(`<div class="empty">No teachers yet. Import your timetable first.</div>`)); return; }
   const today = isoDay(new Date());
@@ -3258,10 +3330,19 @@ function renderCover(){
     <div class="field"><label>Reason (optional)</label><input type="text" id="absReason" placeholder="e.g. sick, course"></div>
     <button class="btn" style="align-self:flex-end;" onclick="addAbsence()">Add and find cover</button>
   </div><p class="hint">A few days: set From and To. Weekends, holidays and days outside your terms are skipped.</p></div>`));
+  m.appendChild(el(`<div class="panel"><h3>Weather alert</h3><div class="row">
+    <div class="field"><label>Date</label><input type="date" id="wxDate" value="${today}"></div>
+    <div class="field"><label>When</label><select id="wxPart">
+      <option value="day">Whole day</option><option value="am">Morning (lessons before 12:00)</option><option value="pm">Afternoon (lessons from 12:00)</option></select></div>
+    <div class="field"><label>Weather</label><select id="wxKind">
+      <option value="rain">Rain: outdoor areas closed</option><option value="storm">Storm: outdoor and covered areas closed</option></select></div>
+    <div class="field"><label>Note (optional)</label><input type="text" id="wxNote" placeholder="e.g. lightning warning"></div>
+    <button class="btn" style="align-self:flex-end;" onclick="addWeather()">Add and move lessons</button>
+  </div><p class="hint">Each lesson in a closed area goes to its sport's next area that is safe and free, else any free indoor area. Set which areas are indoor, covered or outdoor on Programme → All areas.</p></div>`));
 
-  const dates = [...new Set(STATE.absences.flatMap(a=>schoolDays(a.start_date, a.end_date)))].sort();
+  const dates = [...new Set([...STATE.absences.flatMap(a=>schoolDays(a.start_date, a.end_date)), ...STATE.weather.map(w=>w.date)])].sort();
   const upcoming = dates.filter(d=>d>=today), past = dates.filter(d=>d<today).reverse();
-  if(!upcoming.length) m.appendChild(el(`<div class="empty">Nobody is away from today on.</div>`));
+  if(!upcoming.length) m.appendChild(el(`<div class="empty">Nobody is away and no weather alert from today on.</div>`));
   upcoming.forEach(d=>m.appendChild(coverDayPanel(d)));
   if(past.length){
     const box = el(`<details class="panel"><summary>Past cover (${past.length} day${past.length>1?'s':''})</summary></details>`);
@@ -3276,6 +3357,13 @@ function renderCover(){
     [...STATE.absences].sort((a,b)=>b.start_date.localeCompare(a.start_date)).forEach(a=>list.querySelector('tbody').appendChild(el(`<tr>
       <td><b>${esc(a.teacher)}</b></td><td class="mono">${a.start_date}</td><td class="mono">${a.end_date}</td><td>${PART_LABEL[a.part]}</td><td>${esc(a.reason)}</td>
       <td><button class="btn small danger" onclick="deleteRow('absences','${a.id}')">Delete</button></td></tr>`)));
+    m.appendChild(list);
+  }
+  if(STATE.weather.length){
+    const list = el(`<div class="panel"><h3>All weather alerts</h3><table><thead><tr><th>Date</th><th>When</th><th>Weather</th><th>Note</th><th></th></tr></thead><tbody></tbody></table></div>`);
+    [...STATE.weather].sort((a,b)=>b.date.localeCompare(a.date)).forEach(w=>list.querySelector('tbody').appendChild(el(`<tr>
+      <td class="mono">${w.date}</td><td>${PART_LABEL[w.part]}</td><td>${WEATHER_LABEL[w.kind]}</td><td>${esc(w.note||'')}</td>
+      <td><button class="btn small danger" onclick="deleteRow('weather','${w.id}')">Delete</button></td></tr>`)));
     m.appendChild(list);
   }
 }
@@ -3467,9 +3555,10 @@ async function saveWeeklyScheduleAsPDF(){
   }
 }
 function printView(page){
+  STATE._calAllWeeks = page==='calendar'; // the full calendar prints every week, not only the one on screen
   goPage(page);
   // let the page render before opening the print dialog
-  setTimeout(()=>window.print(), 300);
+  setTimeout(()=>{ window.print(); if(STATE._calAllWeeks){ STATE._calAllWeeks = false; render(); } }, 300);
 }
 
 function exportWorkbook(){
