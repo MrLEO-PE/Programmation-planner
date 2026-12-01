@@ -251,7 +251,7 @@ tr:last-child td{border-bottom:none;}
    for saved uploads), so the rest of the app is unchanged.
    Settings → "Your data" downloads / restores a backup file.
    ========================================================= */
-const TABLES = ['schools','year_groups','classes','pe_sessions','sports','facilities','sport_facilities','periods','unavailable_dates','year_group_sports','programme_entries','import_batches','uploaded_files','absences','covers'];
+const TABLES = ['schools','year_groups','classes','pe_sessions','sports','facilities','sport_facilities','periods','unavailable_dates','year_group_sports','programme_entries','import_batches','uploaded_files','absences','covers','lesson_sports'];
 // foreign key column → parent table. Deleting a parent deletes its children,
 // except the links in SET_NULL, which are just cleared.
 const FK = {school_id:'schools', year_group_id:'year_groups', class_id:'classes', session_id:'pe_sessions', sport_id:'sports', facility_id:'facilities', period_id:'periods', import_batch_id:'import_batches', absence_id:'absences'};
@@ -408,7 +408,7 @@ let STATE = {
   sports: [], facilities: [], sportFacilities: [],
   periods: [], unavailable: [], ygSports: [],
   entries: [], importBatches: [], uploadedFiles: [],
-  absences: [], covers: []
+  absences: [], covers: [], picks: []
 };
 let currentPage = 'dashboard';
 let currentPeriodFilter = null;
@@ -512,11 +512,11 @@ async function loadAll(){
   STATE.school = STATE.schools.find(s=>s.id===sid) || {id:sid, name:''};
   if(!sid){
     STATE.yearGroups=[]; STATE.classes=[]; STATE.sessions=[]; STATE.sports=[]; STATE.facilities=[];
-    STATE.sportFacilities=[]; STATE.periods=[]; STATE.unavailable=[]; STATE.ygSports=[]; STATE.entries=[]; STATE.importBatches=[]; STATE.uploadedFiles=[]; STATE.absences=[]; STATE.covers=[];
+    STATE.sportFacilities=[]; STATE.periods=[]; STATE.unavailable=[]; STATE.ygSports=[]; STATE.entries=[]; STATE.importBatches=[]; STATE.uploadedFiles=[]; STATE.absences=[]; STATE.covers=[]; STATE.picks=[];
     renderSchoolSwitcher();
     return;
   }
-  const [yg, cls, sess, sports, fac, sf, per, unav, ygs, entries, batches, files, absences, covers] = await Promise.all([
+  const [yg, cls, sess, sports, fac, sf, per, unav, ygs, entries, batches, files, absences, covers, picks] = await Promise.all([
     sb.from('year_groups').select('*').eq('school_id', sid),
     sb.from('classes').select('*').eq('school_id', sid),
     fetchAllRows(()=>sb.from('pe_sessions').select('*').eq('school_id', sid)),
@@ -531,8 +531,9 @@ async function loadAll(){
     sb.from('uploaded_files').select('*').eq('school_id', sid).order('uploaded_at', {ascending:false}),
     sb.from('absences').select('*').eq('school_id', sid),
     sb.from('covers').select('*').eq('school_id', sid),
+    sb.from('lesson_sports').select('*').eq('school_id', sid),
   ]);
-  const results = {year_groups:yg, classes:cls, pe_sessions:sess, sports:sports, facilities:fac, sport_facilities:sf, periods:per, unavailable_dates:unav, year_group_sports:ygs, programme_entries:entries, import_batches:batches, uploaded_files:files, absences, covers};
+  const results = {year_groups:yg, classes:cls, pe_sessions:sess, sports:sports, facilities:fac, sport_facilities:sf, periods:per, unavailable_dates:unav, year_group_sports:ygs, programme_entries:entries, import_batches:batches, uploaded_files:files, absences, covers, lesson_sports:picks};
   const failed = Object.entries(results).filter(([k,v])=>v.error);
   if(failed.length){
     console.error('loadAll: some queries failed', failed);
@@ -554,6 +555,7 @@ async function loadAll(){
   if(!files.error) STATE.uploadedFiles = files.data || [];
   if(!absences.error) STATE.absences = absences.data || [];
   if(!covers.error) STATE.covers = covers.data || [];
+  if(!picks.error) STATE.picks = picks.data || [];
   renderSchoolSwitcher();
 }
 
@@ -1927,12 +1929,13 @@ async function addUnavailable(){
 }
 
 /* ---------------------------------------------------------
-   PROGRAMME: sports per year group, term and weekly lesson.
-   Several sports in one lesson run one after the other in
-   blocks of weeks; groups on at the same time are spread
-   across each sport's areas when the programme is built.
+   PROGRAMME: each year group's list of sports (for the whole
+   year, or a term's own list), then the sport of each weekly
+   lesson: picked by you, or picked from the list when the
+   programme is built, so classes on at the same time use
+   different areas.
    --------------------------------------------------------- */
-// "Football 4w, Athletics 6w T3, Basketball" -> [{name:'Football', weeks:4}, {name:'Athletics', weeks:6, term:3}, {name:'Basketball', weeks:null}]
+// "Football, Athletics T3, Volleyball 6w" -> [{name:'Football'}, {name:'Athletics', term:3}, {name:'Volleyball', weeks:6}]
 function parseSportList(text){
   return String(text||'').split(/[,;\n]+/).map(t=>t.trim()).filter(Boolean).map(t=>{
     let weeks = null, term = null, m;
@@ -1944,15 +1947,14 @@ function parseSportList(text){
     return {name: t, weeks, term};
   });
 }
-// pid = a term's id, or 'year' for the year group's sport loop
+// scope = a term's id, or YEAR for the whole year (rows without a term)
 const YEAR = 'year';
 const termsInOrder = ()=>naturalSortBy(STATE.periods, 'start_date');
-const inTerm = (l, pid)=>pid===YEAR ? !!l.loop : l.period_id===pid;
-const weeksFor = pid=>pid===YEAR ? termsInOrder().reduce((s,p)=>s+weeksInPeriod(p), 0) : weeksInPeriod(byId(STATE.periods, pid));
-// group = '' for the whole year group, or 'Girls' / 'Boys' / 'Mixed' when a group does its own sports
-const lessonLinks = (ygId, pid, n, group='')=>STATE.ygSports.filter(l=>l.year_group_id===ygId && inTerm(l, pid) && (l.lesson||1)===n && (l.group||'')===group);
+const inScope = (row, scope)=>scope===YEAR ? !row.period_id : row.period_id===scope;
+const weeksFor = scope=>scope===YEAR ? termsInOrder().reduce((s,p)=>s+weeksInPeriod(p), 0) : weeksInPeriod(byId(STATE.periods, scope));
+const sportName = id=>(byId(STATE.sports, id)||{}).name || '?';
+const uniqBySport = rows=>rows.filter((l,i)=>rows.findIndex(x=>x.sport_id===l.sport_id)===i);
 const pinText = l=>{ const i = termsInOrder().findIndex(p=>p.id===l.pin_period_id); return i<0 ? '' : ' T'+(i+1); };
-const lessonText = (ygId, pid, n, group='')=>lessonLinks(ygId, pid, n, group).map(l=>`${(byId(STATE.sports, l.sport_id)||{}).name||'?'} ${l.weeks||4}w${pinText(l)}`).join(', ');
 
 // shortcut: a class's group is read from its name ("8 BC Girls"; no Boys/Girls = Mixed); add a per-class setting if a school's names don't say it
 const GROUPS = ['Girls','Boys','Mixed'];
@@ -1961,19 +1963,19 @@ const groupOf = c=>GROUP_RE.Girls.test(c.name) ? 'Girls' : GROUP_RE.Boys.test(c.
 const groupFromText = t=>GROUPS.find(g=>GROUP_RE[g].test(t)) || '';
 // a year group gets a row per group only when its classes are of more than one kind
 function groupsOf(ygId){ const gs = new Set(STATE.classes.filter(c=>c.year_group_id===ygId).map(groupOf)); return gs.size>1 ? GROUPS.filter(g=>gs.has(g)) : []; }
-const weeklyLessons = classes=>Math.max(0, ...classes.map(c=>STATE.sessions.filter(s=>s.class_id===c.id).length));
 
-// Lesson columns: the number you set, else the most PE lessons any class has a week in the timetable
-function lessonCount(){
-  return Math.max(STATE.school.lessons_per_week || Math.max(1, weeklyLessons(STATE.classes)), ...STATE.ygSports.map(l=>l.lesson||1));
-}
-async function setLessonCount(n){
-  const gone = STATE.ygSports.filter(l=>(l.lesson||1)>n);
-  if(gone.length && !confirm(`Remove Lesson ${n+1}? Its sports are cleared in every term, and those lessons then do Lesson 1's sports.`)) return;
-  if(gone.length && !await dbWrite(sb.from('year_group_sports').delete().in('id', gone.map(l=>l.id)), 'remove lesson')) return;
-  if(!await dbWrite(sb.from('schools').update({lessons_per_week: n}).eq('id', STATE.currentSchoolId), 'save lessons per week')) return;
-  if(gone.length) STATE._progDirty = true;
-  await loadSchools(); await loadAll(); render();
+// a year group's list for a scope; group '' = the whole year group, or 'Girls' / 'Boys' / 'Mixed'
+const listRows = (ygId, scope, group='')=>uniqBySport(STATE.ygSports.filter(l=>l.year_group_id===ygId && inScope(l, scope) && (l.group||'')===group));
+const listText = (ygId, scope, group='')=>listRows(ygId, scope, group).map(l=>sportName(l.sport_id)+pinText(l)).join(', ');
+// The sports a class can do: its group's list, else its year group's; in a term, the term's own list, else the
+// whole year's without the sports kept for another term.
+function classList(cls, scope){
+  for(const sc of scope===YEAR ? [YEAR] : [scope, YEAR]) for(const grp of [groupOf(cls), '']){
+    const rows = listRows(cls.year_group_id, sc, grp)
+      .filter(l=>scope===YEAR || sc!==YEAR || !l.pin_period_id || l.pin_period_id===scope || !byId(STATE.periods, l.pin_period_id));
+    if(rows.length) return rows;
+  }
+  return [];
 }
 
 async function findOrAdd(table, name){
@@ -1986,20 +1988,17 @@ async function findOrAdd(table, name){
   return data;
 }
 
-// one lesson's sports become exactly this list; weeks not given share what is left of the term
-async function saveLessonSports(ygId, pid, n, text, group=''){
-  const items = parseSportList(text);
-  const open = items.filter(i=>!i.weeks);
-  const left = Math.max(open.length, (weeksFor(pid) || 1) - items.reduce((s,i)=>s+(i.weeks||0), 0));
-  open.forEach((i,k)=>{ i.weeks = Math.floor(left/open.length) + (k < left%open.length ? 1 : 0); }); // earlier sports take the spare weeks
+// a year group's list for a scope becomes exactly these sports; in the whole year's list "T3" keeps a sport for Term 3
+async function saveSportList(ygId, scope, text, group=''){
   const rows = [];
-  for(const i of items){
+  for(const i of parseSportList(text)){
     const sp = await findOrAdd('sports', i.name);
     if(!sp) return false;
-    const where = pid===YEAR ? {period_id: null, loop: true, pin_period_id: (termsInOrder()[i.term-1]||{}).id || null} : {period_id: pid};
-    rows.push({school_id: STATE.currentSchoolId, year_group_id: ygId, ...where, lesson: n, group, sport_id: sp.id, weeks: i.weeks});
+    if(rows.some(r=>r.sport_id===sp.id)) continue;
+    rows.push({school_id: STATE.currentSchoolId, year_group_id: ygId, period_id: scope===YEAR ? null : scope, group, sport_id: sp.id,
+      pin_period_id: scope===YEAR && i.term ? (termsInOrder()[i.term-1]||{}).id || null : null});
   }
-  const old = lessonLinks(ygId, pid, n, group).map(l=>l.id);
+  const old = STATE.ygSports.filter(l=>l.year_group_id===ygId && inScope(l, scope) && (l.group||'')===group).map(l=>l.id);
   if(old.length && !await dbWrite(sb.from('year_group_sports').delete().in('id', old), 'replace sports')) return false;
   STATE.ygSports = STATE.ygSports.filter(l=>!old.includes(l.id));
   if(rows.length){
@@ -2025,9 +2024,9 @@ async function saveSportAreas(sportName, names){
   return true;
 }
 
-async function editLessonSports(ygId, n, input, group=''){
+async function editSportList(ygId, input, group=''){
   showLoading('Saving…');
-  try{ await saveLessonSports(ygId, STATE._setupPeriodId, n, input.value, group); await loadAll(); }
+  try{ await saveSportList(ygId, STATE._setupPeriodId, input.value, group); await loadAll(); }
   finally{ hideLoading(); }
   // the save fires when you leave the box: put the cursor back in the box you moved to
   const a = document.activeElement, id = a && a.id, at = a && a.selectionStart;
@@ -2037,7 +2036,88 @@ async function editLessonSports(ygId, n, input, group=''){
 }
 function switchSetupPeriod(pid){ STATE._setupPeriodId = pid; render(); }
 
-const PROG_HEAD = [/^year/i, /^term/i, /^lesson\s*1/i];
+/* ---- the sport of each lesson ---- */
+// a lesson's own sport(s) for a scope, in order
+const pickRows = (sessId, scope)=>STATE.picks.filter(p=>p.session_id===sessId && inScope(p, scope)).sort((a,b)=>(a.pos||0)-(b.pos||0));
+// in a term: the term's own pick, else the whole year's
+const picksFor = (sessId, scope)=>{ const own = pickRows(sessId, scope); return own.length || scope===YEAR ? own : pickRows(sessId, YEAR); };
+const pickText = rows=>rows.map(p=>sportName(p.sport_id)+(rows.length>1 ? ' '+p.weeks+'w' : '')).join(', ');
+
+// a lesson's sport for a scope: one sport, or "Football 6w, Volleyball" changing mid-term; '' = Auto
+async function saveLessonPick(sessId, scope, text){
+  const items = parseSportList(text);
+  const open = items.filter(i=>!i.weeks);
+  const left = Math.max(open.length, (weeksFor(scope)||1) - items.reduce((s,i)=>s+(i.weeks||0), 0));
+  open.forEach((i,k)=>{ i.weeks = Math.floor(left/open.length) + (k < left%open.length ? 1 : 0); }); // earlier sports take the spare weeks
+  const rows = [];
+  for(const [pos, i] of items.entries()){
+    const sp = await findOrAdd('sports', i.name);
+    if(!sp) return false;
+    rows.push({school_id: STATE.currentSchoolId, session_id: sessId, period_id: scope===YEAR ? null : scope, sport_id: sp.id, weeks: i.weeks, pos});
+  }
+  const old = pickRows(sessId, scope).map(p=>p.id);
+  if(old.length && !await dbWrite(sb.from('lesson_sports').delete().in('id', old), 'replace lesson sport')) return false;
+  if(rows.length && !await dbWrite(sb.from('lesson_sports').insert(rows), 'save lesson sport')) return false;
+  STATE._progDirty = true;
+  return true;
+}
+async function pickLessonSport(sessId, sel){
+  const scope = STATE._setupPeriodId;
+  let text = sel.value;
+  if(text==='__keep') return;
+  if(text==='__multi'){
+    text = prompt(`Sports for this lesson, one after the other, e.g. "Football 6w, Volleyball". Weeks you leave out share the rest of the ${scope===YEAR?'year':'term'}.`, pickText(picksFor(sessId, scope)));
+    if(text===null){ render(); return; }
+  }
+  showLoading('Saving…');
+  try{ await saveLessonPick(sessId, scope, text); await loadAll(); }
+  finally{ hideLoading(); }
+  render();
+}
+
+/* Each lesson's sport(s) for one term: {sessionId: {rows:[{sport_id, weeks, period_id}], picked}}. Your picks stay.
+   Every other lesson gets one sport from its class's list for the whole term: a sport kept for this term (T2) first,
+   then one whose areas still have room at that time of the week, different from the class's other lessons where it
+   can, turning through the list term by term so a class covers it over the year. */
+function planTerm(pid){
+  const plan = {}, busy = [];
+  const termIdx = Math.max(0, termsInOrder().findIndex(p=>p.id===pid));
+  const swim = new Set(Object.values(swimPicks(pid)));
+  const sameTime = (a,b)=>a.day_of_week===b.day_of_week && a.start_time<b.end_time && b.start_time<a.end_time;
+  // an area of the sport that no lesson already planned at that time of the week is using (sports share areas)
+  const room = (s, id)=>STATE.sportFacilities.filter(l=>l.sport_id===id).map(l=>l.facility_id).find(f=>!busy.some(b=>b.f===f && sameTime(b.s, s)));
+  const take = (s, id)=>busy.push({s, f: room(s, id)});
+  const clsOf = s=>byId(STATE.classes, s.class_id);
+  const pool = poolFacility();
+  swim.forEach(id=>{ const s = byId(STATE.sessions, id); if(s && pool) busy.push({s, f: pool.id}); });
+  STATE.sessions.forEach(s=>{ const rows = picksFor(s.id, pid); if(rows.length){ plan[s.id] = {rows, picked:true}; take(s, rows[0].sport_id); } });
+  const week = {}; // class id -> its lessons, Monday first
+  STATE.sessions.forEach(s=>(week[s.class_id] ||= []).push(s));
+  Object.values(week).forEach(l=>l.sort((a,b)=>a.day_of_week-b.day_of_week || a.start_time.localeCompare(b.start_time)));
+  const offset = {};
+  STATE.yearGroups.forEach(yg=>STATE.classes.filter(c=>c.year_group_id===yg.id).forEach((c,i)=>{ offset[c.id] = i; }));
+  // older year groups choose first, as they claim areas first when building
+  const order = STATE.sessions.filter(clsOf).sort((a,b)=>yearNumOf(clsOf(b))-yearNumOf(clsOf(a))
+    || naturalCollator.compare(clsOf(a).name, clsOf(b).name) || week[a.class_id].indexOf(a)-week[b.class_id].indexOf(b));
+  order.forEach(s=>{
+    if(plan[s.id] || swim.has(s.id)) return;
+    const c = clsOf(s), list = classList(c, pid);
+    if(!list.length) return;
+    const mine = week[c.id], start = ((offset[c.id]||0) + mine.indexOf(s) + termIdx*mine.length) % list.length;
+    const turn = [...list.slice(start), ...list.slice(0, start)];
+    const cands = [...turn.filter(l=>l.pin_period_id===pid), ...turn.filter(l=>l.pin_period_id!==pid)].map(l=>l.sport_id);
+    const siblings = mine.filter(x=>x!==s && plan[x.id]).map(x=>plan[x.id].rows[0].sport_id);
+    // a sport kept for this term must happen: the class's last lesson takes it even with no room (shown as a conflict)
+    const missing = turn.filter(l=>l.pin_period_id===pid && !siblings.includes(l.sport_id)).map(l=>l.sport_id);
+    const lastChance = !mine.some(x=>x!==s && !plan[x.id] && !swim.has(x.id));
+    const pick = cands.find(id=>room(s,id) && !siblings.includes(id)) || (lastChance && missing[0]) || cands.find(id=>room(s,id)) || cands[0];
+    plan[s.id] = {rows:[{sport_id: pick, weeks: null, period_id: pid}], picked:false};
+    take(s, pick);
+  });
+  return plan;
+}
+
+const PROG_HEAD = [/^year/i, /^term/i, /^(sports?|lesson\s*\d+)$/i];
 const AREA_HEAD = [/^sport/i, /^(area|location|place|space|facilit)/i];
 async function importProgrammeSheet(input){
   const file = input.files[0];
@@ -2056,8 +2136,8 @@ async function importProgrammeSheet(input){
     let h = headerRow(PROG_HEAD);
     if(h>=0){
       const [cy, ct] = cols(h, PROG_HEAD);
-      const lessonCols = rows[h].map((c,i)=>[+(txt(c).match(/^lesson\s*(\d+)/i)||[])[1], i]).filter(([n])=>n); // Lesson 1, 2, 3…
-      rows.slice(h+1).forEach(r=>{ if(txt(r[cy]) && txt(r[ct])) prog.push({year: txt(r[cy]), term: txt(r[ct]), lessons: lessonCols.map(([n,i])=>[n, txt(r[i])])}); });
+      const sportCols = rows[h].map((c,i)=>PROG_HEAD[2].test(txt(c)) ? i : -1).filter(i=>i>=0); // "Sports", or older Lesson 1, Lesson 2… columns
+      rows.slice(h+1).forEach(r=>{ if(txt(r[cy]) && txt(r[ct])) prog.push({year: txt(r[cy]), term: txt(r[ct]), sports: sportCols.map(i=>txt(r[i])).filter(Boolean).join(', ')}); });
     }
     h = headerRow(AREA_HEAD);
     if(h>=0){
@@ -2065,7 +2145,7 @@ async function importProgrammeSheet(input){
       rows.slice(h+1).forEach(r=>{ if(txt(r[cs])) areas.push({sport: txt(r[cs]), areas: txt(r[ca]).split(/[,;\n]+/).map(a=>a.trim()).filter(Boolean)}); });
     }
   });
-  if(!prog.length && !areas.length){ alert('No programme found in this file. It needs a header row with Year, Term, Lesson 1 (Lesson 2, 3… if you have them), and/or one with Sport and Areas. "Download the sheet to fill in" gives you one ready to fill.'); return; }
+  if(!prog.length && !areas.length){ alert('No programme found in this file. It needs a header row with Year, Term and Sports, and/or one with Sport and Areas. "Download the sheet to fill in" gives you one ready to fill.'); return; }
 
   const ygFor = y=>{ const n = (y.match(/\d{1,2}/)||[])[0];
     return STATE.yearGroups.find(g=>sameName(g.name, y)) || (n && STATE.yearGroups.find(g=>g.name.replace(/[^0-9]/g,'')===n)); };
@@ -2073,41 +2153,39 @@ async function importProgrammeSheet(input){
   const rows = prog.map(r=>({...r, yg: ygFor(r.year), p: termFor(r.term)}));
   const ok = rows.filter(r=>r.yg && r.p);
   const skipped = [...new Set(rows.filter(r=>!r.yg || !r.p).map(r=>!r.yg ? r.year : r.term))];
-  if(ok.some(r=>STATE.ygSports.some(l=>l.year_group_id===r.yg.id && inTerm(l, r.p.id)))
-     && !confirm('This replaces the sports already set for the year groups and terms in this sheet. Continue?')) return;
+  if(ok.some(r=>STATE.ygSports.some(l=>l.year_group_id===r.yg.id && inScope(l, r.p.id)))
+     && !confirm('This replaces the sports already listed for the year groups and terms in this sheet. Continue?')) return;
   showLoading('Reading the programme…');
   try{
     for(const a of areas) if(!await saveSportAreas(a.sport, a.areas)) return;
-    // "Year 8 Girls" rows are that group's own sports; an empty box does Lesson 1's (or the whole year group's)
-    for(const r of ok) for(const [n, text] of r.lessons)
-      if(!await saveLessonSports(r.yg.id, r.p.id, n, text, groupFromText(r.year))) return;
+    // "Year 8 Girls" rows are that group's own list; an empty row uses the year group's (or the whole year's)
+    for(const r of ok) if(!await saveSportList(r.yg.id, r.p.id, r.sports, groupFromText(r.year))) return;
     await loadAll();
   }finally{ hideLoading(); }
   await buildProgramme();
-  alert(`Programme read: ${ok.length} year group / term row${ok.length===1?'':'s'}, ${areas.length} sport${areas.length===1?'':'s'} with areas. The programme is built.`
+  alert(`Programme read: ${ok.length} year group row${ok.length===1?'':'s'}, ${areas.length} sport${areas.length===1?'':'s'} with areas. The programme is built.`
     + (skipped.length ? `\n\nNot found in the planner, so skipped: ${skipped.join(', ')}. Year groups come from your timetable, terms from Terms & holidays.` : ''));
 }
 
 function downloadProgrammeTemplate(){
-  const terms = naturalSortBy(STATE.periods, 'start_date');
+  const terms = termsInOrder();
   if(!STATE.yearGroups.length || !terms.length){ alert('Bring your timetable and add your terms first, so the sheet lists your year groups and terms.'); return; }
-  const ns = [...Array(lessonCount())].map((_,i)=>i+1);
-  const prog = [['Fill the "Whole year" row (a sport loop: every class goes round the sports from its own starting point; "Athletics 6w T3" keeps Athletics in Term 3) and/or the term rows (a term row wins over the loop). A "Year 8 Girls" row gives that group its own sports. "4w" = 4 weeks, otherwise the weeks are shared evenly. An empty box does Lesson 1\'s sports (or the whole year group\'s).'], [],
-    ['Year', 'Term', ...ns.map(n=>'Lesson '+n)],
-    ...STATE.yearGroups.flatMap(yg=>['', ...groupsOf(yg.id)].flatMap(g=>[{id:YEAR, name:'Whole year'}, ...terms].map(p=>[g ? yg.name+' '+g : yg.name, p.name, ...ns.map(n=>lessonText(yg.id, p.id, n, g))])))];
+  const prog = [['The sports each year group learns. "Whole year" rows hold the year\'s list (add T1, T2… to keep a sport for that term, e.g. "Athletics T3"); a term row gives that term its own list instead. A "Year 8 Girls" row gives that group its own list. Then pick each lesson\'s sport on the Programme page, or leave it on Auto.'], [],
+    ['Year', 'Term', 'Sports'],
+    ...STATE.yearGroups.flatMap(yg=>['', ...groupsOf(yg.id)].flatMap(g=>[{id:YEAR, name:'Whole year'}, ...terms].map(p=>[g ? yg.name+' '+g : yg.name, p.name, listText(yg.id, p.id, g)])))];
   const areas = [['Each sport and the areas it can use, separated by commas. Groups on at the same time are spread across them.'], [],
     ['Sport', 'Areas'],
     ...STATE.sports.map(sp=>[sp.name, STATE.sportFacilities.filter(l=>l.sport_id===sp.id).map(l=>(byId(STATE.facilities, l.facility_id)||{}).name).filter(Boolean).join(', ')])];
   const sheet = (rows, widths)=>{ const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = widths.map(wch=>({wch})); return ws; };
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, sheet(prog, [16, 10, ...ns.map(()=>40)]), 'Programme');
+  XLSX.utils.book_append_sheet(wb, sheet(prog, [16, 12, 60]), 'Programme');
   XLSX.utils.book_append_sheet(wb, sheet(areas, [22, 50]), 'Areas');
   XLSX.writeFile(wb, `${(STATE.school.name||'school').replace(/[^a-zA-Z0-9]+/g,'-')}-PE-programme.xlsx`);
 }
 
 function renderProgrammeSetup(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('Step 3','Programme','The sports each year group does, term by term and lesson by lesson. Bring your programme sheet or type the sports below, then build. Groups that have PE at the same time are spread across each sport\'s areas.')));
+  m.appendChild(el(head('Step 3','Programme','Give each year group its list of sports, for the whole year or term by term. Then pick the sport of each lesson, or leave it on Auto: when you build, Auto lessons get a sport from the list so classes on at the same time use different areas.')));
   if(!STATE.yearGroups.length || !STATE.periods.length){
     m.appendChild(el(`<div class="empty">First bring your timetable (Timetable) and add your terms (Terms &amp; holidays).</div>`));
     return;
@@ -2115,48 +2193,45 @@ function renderProgrammeSetup(){
   m.appendChild(el(`<div class="panel"><h3>Bring your programme sheet</h3>
     <div class="row" style="align-items:center;"><input type="file" accept=".xlsx,.xls,.csv" onchange="importProgrammeSheet(this)">
       <button class="btn secondary small" onclick="downloadProgrammeTemplate()">Download the sheet to fill in</button></div>
-    <p class="hint" style="margin-top:10px;">Tab <b>Programme</b>: Year, Term, Lesson 1, Lesson 2, one row per year group and term. Several sports in a box run one after the other; "Football 4w" gives Football 4 weeks, otherwise the term's weeks are shared evenly. Leave Lesson 2 empty when it does the same as Lesson 1.<br>
+    <p class="hint" style="margin-top:10px;">Tab <b>Programme</b>: Year, Term, Sports. Term is "Whole year" for the year's list, or a term's name for that term's own list. "Athletics T3" keeps Athletics for Term 3; a "Year 8 Girls" row gives that group its own list.<br>
     Tab <b>Areas</b>: Sport, Areas, e.g. "Football | Field 1, Field 2".</p></div>`));
 
-  const terms = naturalSortBy(STATE.periods, 'start_date');
-  if(STATE._setupPeriodId!==YEAR && !byId(STATE.periods, STATE._setupPeriodId)) STATE._setupPeriodId = terms[0].id;
-  const pid = STATE._setupPeriodId, loop = pid===YEAR;
-  const legacy = STATE.ygSports.filter(l=>!l.period_id && !l.loop).length;
-  const N = lessonCount(), ns = [...Array(N)].map((_,i)=>i+1);
+  const terms = termsInOrder();
+  if(STATE._setupPeriodId!==YEAR && !byId(STATE.periods, STATE._setupPeriodId)) STATE._setupPeriodId = YEAR;
+  const pid = STATE._setupPeriodId, isYear = pid===YEAR;
   const panel = el(`<div class="panel"><h3>Sports by year group</h3>
-    <div class="field" style="max-width:380px;"><label>Term</label><select onchange="switchSetupPeriod(this.value)">
-      <option value="${YEAR}" ${loop?'selected':''}>Whole year — sport loop</option>
-      ${terms.map(p=>`<option value="${p.id}" ${p.id===pid?'selected':''}>${esc(p.name)} (${p.start_date} → ${p.end_date})</option>`).join('')}</select></div>
-    ${loop ? `<p class="hint"><b>Sport loop:</b> list the sports the year group learns this year. Each class goes round them from its own starting point, so classes on at the same time are on different sports and spread over the areas. Add <b>T1</b>, <b>T2</b>… to keep a sport in that term for every class (e.g. "Athletics 6w T3" before sports day). A year group whose box is filled for a term follows that term's box there instead.</p>` : ''}
-    <p class="hint">${weeksFor(pid)} teaching weeks ${loop?'this year':'this term'}. Lesson 1 is each class's first PE lesson of the week, Lesson 2 its second, and so on; an empty box does Lesson 1's sports. Year groups with girls', boys' and mixed classes get a row per group: fill it only when that group does different sports.${legacy ? ` ${legacy} older choice${legacy===1?'':'s'} without a term still apply to terms left empty here.` : ''}</p>
-    <div class="row" style="gap:8px;margin-bottom:10px;"><button class="btn small secondary" onclick="setLessonCount(${N+1})">+ Add a lesson</button>${N>1?`<button class="btn small secondary" onclick="setLessonCount(${N-1})">− Remove Lesson ${N}</button>`:''}</div>
-    <table><thead><tr><th style="width:150px;">Year group</th>${ns.map(n=>`<th>Lesson ${n}</th>`).join('')}</tr></thead><tbody></tbody></table></div>`);
+    <div class="field" style="max-width:380px;"><label>For</label><select onchange="switchSetupPeriod(this.value)">
+      <option value="${YEAR}" ${isYear?'selected':''}>The whole year</option>
+      ${terms.map(p=>`<option value="${p.id}" ${p.id===pid?'selected':''}>${esc(p.name)} only (${p.start_date} → ${p.end_date})</option>`).join('')}</select></div>
+    <p class="hint">${isYear
+      ? 'The sports each year group learns this year. Add <b>T1</b>, <b>T2</b>… to keep a sport for that term, e.g. "Athletics T3" before sports day.'
+      : 'This term\'s own list. Leave a box empty to use the whole year\'s list.'}
+      Year groups with girls', boys' and mixed classes get a row per group: fill it only when that group has its own sports.</p>
+    <table><thead><tr><th style="width:170px;">Year group</th><th>Sports</th></tr></thead><tbody></tbody></table></div>`);
   const tbody = panel.querySelector('tbody');
   STATE.yearGroups.forEach(yg=>{
-    const inYg = STATE.classes.filter(c=>c.year_group_id===yg.id);
+    const inYg = STATE.classes.filter(c=>c.year_group_id===yg.id), yearList = listText(yg.id, YEAR);
     ['', ...groupsOf(yg.id)].forEach(g=>{
-      const cs = g ? inYg.filter(c=>groupOf(c)===g) : inYg, most = weeklyLessons(cs);
-      const hint = n=>n>most ? `no Lesson ${n} in the timetable` : g ? `same as ${yg.name}` : n>1 ? 'as Lesson 1' : loop ? 'e.g. Football, Basketball, Athletics T3' : 'e.g. Football, Basketball';
-      const box = n=>`<input type="text" id="lsp-${yg.id}-${g||'all'}-${n}" style="width:100%;" value="${esc(lessonText(yg.id, pid, n, g))}" placeholder="${esc(hint(n))}" onchange="editLessonSports('${yg.id}', ${n}, this, '${g}')">`;
-      const label = g ? `<span style="padding-left:14px;">↳ ${g} <span class="hint">${cs.length} class${cs.length===1?'':'es'}</span></span>` : `<b>${esc(yg.name)}</b>`;
-      tbody.appendChild(el(`<tr><td>${label}</td>${ns.map(n=>`<td>${box(n)}</td>`).join('')}</tr>`));
+      const n = g ? inYg.filter(c=>groupOf(c)===g).length : 0;
+      const hint = g ? `same as ${yg.name}` : !isYear && yearList ? `whole year: ${yearList}` : isYear ? 'e.g. Football, Volleyball, Athletics T3' : 'e.g. Football, Volleyball';
+      const label = g ? `<span style="padding-left:14px;">↳ ${g} <span class="hint">${n} class${n===1?'':'es'}</span></span>` : `<b>${esc(yg.name)}</b>`;
+      tbody.appendChild(el(`<tr><td>${label}</td><td><input type="text" id="spl-${yg.id}-${g||'all'}" style="width:100%;" value="${esc(listText(yg.id, pid, g))}" placeholder="${esc(hint)}" onchange="editSportList('${yg.id}', this, '${g}')"></td></tr>`));
     });
   });
-  // arrow keys move between boxes like a spreadsheet; left/right only once the cursor is at the edge of the text
+  // up / down arrows move between boxes like a spreadsheet
   tbody.addEventListener('keydown', e=>{
-    const boxes = [...tbody.querySelectorAll('input')], i = boxes.indexOf(e.target), t = e.target; // N boxes per row
-    if(i<0) return;
-    const start = t.selectionStart===0 && t.selectionEnd===0, end = t.selectionStart===t.value.length;
-    const step = {ArrowUp:-N, ArrowDown:N, ArrowLeft: i%N && start ? -1 : 0, ArrowRight: i%N<N-1 && end ? 1 : 0}[e.key];
-    const next = step && boxes[i+step];
+    const boxes = [...tbody.querySelectorAll('input')], i = boxes.indexOf(e.target);
+    const next = i>=0 && boxes[i + ({ArrowUp:-1, ArrowDown:1}[e.key]||NaN)];
     if(!next) return;
     e.preventDefault(); next.focus(); next.setSelectionRange(next.value.length, next.value.length);
   });
   m.appendChild(panel);
 
-  const used = new Set(STATE.ygSports.map(l=>l.sport_id));
+  const used = new Set([...STATE.ygSports, ...STATE.picks].map(l=>l.sport_id));
   const noArea = STATE.sports.filter(sp=>used.has(sp.id) && !STATE.sportFacilities.some(l=>l.sport_id===sp.id));
   if(noArea.length) m.appendChild(el(`<div class="conflict-box"><b>No area yet for: ${esc(noArea.map(s=>s.name).join(', '))}</b>Add them in the Areas tab of your sheet, or on the Sports &amp; areas tab above. Lessons with these sports can't be placed until then.</div>`));
+
+  m.appendChild(lessonPicksPanel(pid));
 
   const planned = STATE.entries.filter(e=>e.status!=='manual').length;
   const clashes = STATE.entries.filter(e=>e.status==='conflict').length;
@@ -2165,6 +2240,42 @@ function renderProgrammeSetup(){
     <button class="btn ${STATE._progDirty || !planned ? '' : 'secondary'}" onclick="buildProgramme()">Build the programme for every term</button>
     ${STATE._progDirty ? '<span class="tag clay">changed since the last build</span>' : ''}
     ${planned ? `<button class="btn secondary" onclick="goPage('calendar')">Open the calendar →</button>` : ''}</div>`));
+}
+
+/* The week of the timetable, laid out like the sheet, with a sport menu on every lesson. */
+function lessonPicksPanel(pid){
+  const isYear = pid===YEAR;
+  if(STATE._pickYg!=='all' && !byId(STATE.yearGroups, STATE._pickYg)) STATE._pickYg = 'all';
+  const plan = isYear ? {} : planTerm(pid);
+  const swim = isYear ? new Set() : new Set(Object.values(swimPicks(pid)));
+  const order = new Map(STATE.sessions.map((s,i)=>[s.id,i])); // the order of the imported sheet
+  const sessions = STATE.sessions.filter(s=>{ const c = byId(STATE.classes, s.class_id); return c && (STATE._pickYg==='all' || c.year_group_id===STATE._pickYg); });
+  const slot = s=>s.start_time.slice(0,5)+'–'+s.end_time.slice(0,5);
+  const slots = [...new Set(sessions.map(slot))].sort();
+  const card = s=>{
+    const c = byId(STATE.classes, s.class_id), who = `<b>${esc(c.name)}</b>${s.teacher ? ' — '+esc(s.teacher) : ''}`;
+    if(swim.has(s.id)) return `<div class="status-swim" style="border-radius:6px;padding:4px 6px;margin-bottom:4px;">${who}<div class="fac">Swimming (Swimming page)</div></div>`;
+    const own = pickRows(s.id, pid), cur = picksFor(s.id, pid);
+    const single = own.length===1 ? sportName(own[0].sport_id) : null;
+    const auto = plan[s.id] && !plan[s.id].picked ? sportName(plan[s.id].rows[0].sport_id) : '';
+    const names = [...new Set([...classList(c, pid).map(l=>sportName(l.sport_id)), ...(single ? [single] : [])])];
+    const keep = cur.length && !single ? `<option value="__keep" selected>${esc(pickText(cur))}${own.length ? '' : ' (whole year)'}</option>` : '';
+    return `<div style="border:1px solid ${own.length ? 'var(--court)' : 'var(--line)'};border-radius:6px;padding:4px 6px;margin-bottom:4px;">${who}
+      <select onchange="pickLessonSport('${s.id}', this)" style="width:100%;margin-top:4px;font-size:12px;padding:3px;">
+        <option value="" ${cur.length ? '' : 'selected'}>Auto${auto ? ' · '+esc(auto) : ''}</option>${keep}
+        ${names.map(n=>`<option value="${esc(n)}" ${n===single?'selected':''}>${esc(n)}</option>`).join('')}
+        <option value="__multi">Change mid-term…</option></select></div>`;
+  };
+  const panel = el(`<div class="panel"><h3>Sport for each lesson</h3>
+    <div class="row" style="align-items:center;gap:10px;"><select onchange="STATE._pickYg=this.value; render()" style="max-width:260px;">
+      <option value="all">All year groups</option>${STATE.yearGroups.map(g=>`<option value="${g.id}" ${g.id===STATE._pickYg?'selected':''}>${esc(g.name)}</option>`).join('')}</select>
+      <span class="hint">${isYear
+        ? 'A sport picked here holds every term, unless a term has its own pick. Auto lessons change each term: choose a term above to see what Auto gives.'
+        : 'A pick holds the whole term; "Change mid-term…" gives a lesson several sports one after the other. Auto shows what the build will give.'}</span></div>
+    <div class="cal-wrap" style="margin-top:10px;"><table class="cal"><thead><tr><th>Time</th>${DAYS.slice(0,5).map(d=>`<th>${d}</th>`).join('')}</tr></thead><tbody>
+      ${slots.map(t=>`<tr><td class="mono"><b>${t}</b></td>${[0,1,2,3,4].map(d=>`<td>${sessions.filter(s=>s.day_of_week===d && slot(s)===t).sort((a,b)=>order.get(a.id)-order.get(b.id)).map(card).join('')}</td>`).join('')}</tr>`).join('')}
+    </tbody></table></div></div>`);
+  return panel;
 }
 
 /* ---------------------------------------------------------
@@ -2529,7 +2640,7 @@ function renderSecondaryPool(m, period, picks){
   const name = id=>(byId(STATE.classes, id)||{}).name||'?';
 
   const ygSwim = [...new Set(STATE.ygSports
-    .filter(l=>(l.period_id===period.id || l.loop) && /swim/i.test((byId(STATE.sports, l.sport_id)||{}).name||''))
+    .filter(l=>(l.period_id===period.id || !l.period_id) && /swim/i.test((byId(STATE.sports, l.sport_id)||{}).name||''))
     .map(l=>(byId(STATE.yearGroups, l.year_group_id)||{}).name).filter(Boolean))];
   if(ygSwim.length){
     m.appendChild(el(`<div class="conflict-box"><b>The Programme also gives Swimming to ${esc(ygSwim.join(', '))} this term</b>Secondary swimming is planned on this page now. Remove Swimming from those year groups on the Programme page so the pool isn't booked twice.
@@ -2645,61 +2756,10 @@ async function generateTerm(periodId){
     if(sess && e.facility_id) markOccupied(e.date, sess.start_time, sess.end_time, e.facility_id);
   });
 
-  // Sports run as multi-week blocks (set per year group, per term, on the
-  // Programme setup page). Classes that share a time slot are offset in the
-  // rotation so they're on different sports at the same moment — which is
-  // what keeps facilities free (e.g. two groups on Football's two fields
-  // while two others are on Athletics' two tracks).
-  // A class follows its term box if one is filled for it, else its year group's sport loop, else older choices without a term.
-  function sportLinksFor(ygId, lesson, group){
-    const mine = rows=>rows.filter(l=>l.year_group_id===ygId && (!l.group || l.group===group)); // another group's own sports are not this class's
-    let links = mine(STATE.ygSports.filter(l=>l.period_id===periodId));
-    if(!links.length) links = mine(STATE.ygSports.filter(l=>l.loop));
-    if(!links.length) links = mine(STATE.ygSports.filter(l=>!l.period_id && !l.loop));
-    if(!lesson) return links;
-    // this lesson for the class's group, else for the whole year group; an empty lesson does Lesson 1's
-    const of = (n, g)=>links.filter(l=>(l.lesson||1)===n && (l.group||'')===g);
-    for(const [n, g] of [[lesson, group], [lesson, ''], [1, group], [1, '']]){ const L = of(n, g); if(L.length) return L; }
-    return links;
-  }
-
-  // 1 = a class's first PE lesson of the week (Monday first, then by time), 2 = its second…
-  const lessonNo = {};
-  STATE.classes.forEach(c=>STATE.sessions.filter(s=>s.class_id===c.id)
-    .sort((a,b)=>a.day_of_week-b.day_of_week || a.start_time.localeCompare(b.start_time))
-    .forEach((s,i)=>{ lessonNo[s.id] = i+1; }));
-
-  // stable offset per class, so sibling/simultaneous groups differ
-  const classOffset = {};
-  STATE.yearGroups.forEach(yg=>{
-    const inYg = STATE.classes.filter(c=>c.year_group_id===yg.id);
-    inYg.forEach((c,i)=>{ classOffset[c.id] = i; });
-  });
-
-  // Sport loop -> {termId: [sport per teaching week]} for one class. The class goes round the sports from its own
-  // starting point, carrying on from term to term; a sport pinned to a term goes into that term at a sport change
-  // that differs class by class, so classes don't all need its areas in the same weeks.
+  // Each lesson's sport(s) this term: your pick, or one chosen from the class's list (see planTerm).
+  const plan = planTerm(periodId);
   const terms = termsInOrder();
-  function yearLoop(links, offset){
-    const weeksOf = l=>Array(Math.max(1, l.weeks||4)).fill(l.sport_id);
-    const pinned = links.filter(l=>terms.some(t=>t.id===l.pin_period_id));
-    const free = links.filter(l=>!pinned.includes(l));
-    const s = free.length ? offset % free.length : 0;
-    const lap = [...free.slice(s), ...free.slice(0, s)].flatMap(weeksOf);
-    let q = 0;
-    const out = {};
-    terms.forEach(t=>{
-      const w = weeksInPeriod(t);
-      const pin = pinned.filter(l=>l.pin_period_id===t.id).flatMap(weeksOf).slice(0, w);
-      const rest = [];
-      while(rest.length < w - pin.length && lap.length) rest.push(lap[q++ % lap.length]);
-      const cuts = [0, ...rest.map((x,i)=>i).filter(i=>i && rest[i]!==rest[i-1]), rest.length];
-      const at = cuts[offset % cuts.length];
-      out[t.id] = [...rest.slice(0, at), ...pin, ...rest.slice(at)];
-    });
-    return out;
-  }
-
+  const weeksBefore = terms.slice(0, terms.findIndex(p=>p.id===periodId)).reduce((s,p)=>s+weeksInPeriod(p), 0);
   const periodStart = new Date(period.start_date+'T00:00:00');
   function weekIndexOf(dateStr){
     const d = new Date(dateStr+'T00:00:00');
@@ -2707,67 +2767,18 @@ async function generateTerm(periodId){
   }
 
   function pickSportForSlot(ygId, date, sess, cls){
-    const links = sportLinksFor(ygId, lessonNo[sess.id], groupOf(cls));
-    if(links.length===0) return null;
+    const p = plan[sess.id];
+    if(!p) return null;
     const wi = Math.max(0, weekIndexOf(date));
-    let scheduled;
-
-    if(links[0].loop){
-      // shortcut: the week count includes holiday weeks, so past the term's teaching weeks the last week's sport carries on
-      const seq = yearLoop(links, classOffset[cls.id] || 0)[periodId] || [];
-      scheduled = seq[Math.min(wi, seq.length-1)];
-      if(!scheduled) return null;
-      // a sport pinned to this term must happen: no free area shows as a conflict instead of a quiet swap
-      if(links.some(l=>l.sport_id===scheduled && l.pin_period_id===periodId)) return scheduled;
-    } else {
-    // A sport flagged "start the term with this" runs first for EVERY group,
-    // un-rotated, for its configured weeks. Only the sports after it get the
-    // per-class offset that spreads groups across facilities.
-    const starter = links.find(l=>l.start_first);
-    const rest = starter ? links.filter(l=>l.id!==starter.id) : links.slice();
-
-    const weekSeq = [];
-    if(starter){
-      const w = Math.max(1, starter.weeks || 4);
-      for(let i=0;i<w;i++) weekSeq.push(starter.sport_id);
-    }
-    if(rest.length){
-      const off = (classOffset[cls.id] || 0) % rest.length;
-      const rotated = rest.slice(off).concat(rest.slice(0, off));
-      rotated.forEach(l=>{
-        const w = Math.max(1, l.weeks || 4);
-        for(let i=0;i<w;i++) weekSeq.push(l.sport_id);
-      });
-    }
-    if(weekSeq.length===0) return null;
-
-    // once past the starter block, the rest repeats on its own cycle
-    const starterWeeks = starter ? Math.max(1, starter.weeks || 4) : 0;
-    if(starter && wi < starterWeeks){
-      scheduled = starter.sport_id;
-    } else if(weekSeq.length > starterWeeks){
-      const cycle = weekSeq.slice(starterWeeks);
-      scheduled = cycle[(wi - starterWeeks) % cycle.length];
-    } else {
-      scheduled = weekSeq[wi % weekSeq.length];
-    }
-
-    // prefer the scheduled sport; only if none of its facilities are free
-    // do we look at the year group's other sports, so a class still gets a
-    // usable session rather than an empty conflict.
-    // EXCEPTION: during a "start the term with this" block the sport is not
-    // negotiable — if there aren't enough facilities for every group, that
-    // must surface as a visible conflict rather than a silent substitution.
-    const inStarterBlock = starter && wi < starterWeeks;
-    if(inStarterBlock) return scheduled;
-    }
-
-    // this lesson's other sports first, then the rest of the year group's sports this term
-    const allIds = [...links, ...sportLinksFor(ygId, 0, groupOf(cls))].map(l=>l.sport_id);
-    const tryOrder = [scheduled, ...allIds.filter(id=>id!==scheduled)];
+    // "Football 6w, Volleyball" changes sport mid-term; a whole-year pick runs on across the terms
+    // shortcut: the week count includes holiday weeks, so the last sport carries on past the teaching weeks
+    const seq = p.rows.flatMap(r=>Array(Math.max(1, r.weeks||1)).fill(r.sport_id));
+    const scheduled = p.rows.length===1 ? p.rows[0].sport_id : seq[Math.min((p.rows[0].period_id ? 0 : weeksBefore) + wi, seq.length-1)];
+    if(p.picked) return scheduled; // your pick stands: no free area shows as a conflict to sort out in the Calendar
+    // an Auto sport whose areas are taken that day (swimming, a one-off) gives way to another sport of the list
+    const tryOrder = [scheduled, ...classList(cls, periodId).map(l=>l.sport_id).filter(id=>id!==scheduled)];
     for(const sportId of tryOrder){
-      const facOptions = STATE.sportFacilities.filter(l=>l.sport_id===sportId).map(l=>l.facility_id);
-      if(facOptions.some(facId=>isFree(date, sess.start_time, sess.end_time, facId))) return sportId;
+      if(STATE.sportFacilities.some(l=>l.sport_id===sportId && isFree(date, sess.start_time, sess.end_time, l.facility_id))) return sportId;
     }
     return scheduled; // nothing free anywhere — will be flagged as a conflict
   }
@@ -3516,24 +3527,22 @@ function exportWorkbook(){
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(facRows), 'Facilities');
 
   // 5. terms, their programme setup and unavailable dates
-  const perRows = [['Term','Start','End','Year group','Lesson','Sport','Weeks']];
-  STATE.periods.forEach(p=>{
-    const links = STATE.ygSports.filter(l=>l.period_id===p.id);
-    if(links.length===0){ perRows.push([p.name, p.start_date, p.end_date, '', '', '', '']); return; }
-    links.forEach(l=>{
-      perRows.push([
-        p.name, p.start_date, p.end_date,
-        (byId(STATE.yearGroups, l.year_group_id)?.name || '') + (l.group ? ' '+l.group : ''),
-        l.lesson || 'all',
-        byId(STATE.sports, l.sport_id)?.name || '',
-        l.weeks || 4
-      ]);
-    });
+  const ygName = l=>(byId(STATE.yearGroups, l.year_group_id)?.name || '') + (l.group ? ' '+l.group : '');
+  const perRows = [['Term','Start','End','Year group','Sport']];
+  [{id:YEAR, name:'Whole year'}, ...termsInOrder()].forEach(p=>{
+    const links = STATE.ygSports.filter(l=>inScope(l, p.id));
+    if(!links.length && p.id!==YEAR) perRows.push([p.name, p.start_date, p.end_date, '', '']);
+    links.forEach(l=>perRows.push([p.name, p.start_date||'', p.end_date||'', ygName(l), sportName(l.sport_id)+pinText(l)]));
   });
-  STATE.ygSports.filter(l=>l.loop).forEach(l=>perRows.push([
-    'Whole year (loop)', '', '', (byId(STATE.yearGroups, l.year_group_id)?.name || '') + (l.group ? ' '+l.group : ''),
-    l.lesson || 'all', (byId(STATE.sports, l.sport_id)?.name || '') + pinText(l), l.weeks || 4]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(perRows), 'Terms & programme');
+
+  // each lesson you gave its own sport
+  const pickSheet = [['Term','Class','Day','Time','Teacher','Sport']];
+  [{id:YEAR, name:'Whole year'}, ...termsInOrder()].forEach(p=>STATE.sessions.forEach(s=>{
+    const rows = pickRows(s.id, p.id);
+    if(rows.length) pickSheet.push([p.name, (byId(STATE.classes, s.class_id)||{}).name||'', DAYS[s.day_of_week], s.start_time.slice(0,5)+'–'+s.end_time.slice(0,5), s.teacher||'', pickText(rows)]);
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pickSheet), 'Lesson sports');
 
   const unavRows = [['Date','Label','Term']];
   STATE.unavailable.forEach(u=>{
@@ -3818,9 +3827,9 @@ const TUTORIAL_SLIDES = [
   {img:'11-terms-days-off', where:'Terms & holidays', page:'periods', title:'Set your terms and days off',
    text:'Your terms and unavailable dates are listed here, and you can add more by hand, like sports day or exam weeks. PE is never scheduled on an unavailable date, and a week with no available days doesn\'t count towards the term.'},
   {img:'12-programme-setup', where:'Programme', page:'programme-setup', title:'Bring your sport programme',
-   text:'Upload your programme sheet (<b>Download the sheet to fill in</b> gives you one with your year groups and terms), or type the sports in the table: one box per weekly lesson for each year group and term (<b>+ Add a lesson</b> if classes have more), and a row per group when girls, boys and mixed classes do different sports. Several sports in a box run one after the other; "Football 4w" gives Football 4 weeks.'},
+   text:'Upload your programme sheet (<b>Download the sheet to fill in</b> gives you one with your year groups and terms), or type each year group\'s sports for the whole year ("Athletics T3" keeps Athletics for Term 3), or for one term. Then, in <b>Sport for each lesson</b>, pick a lesson\'s sport from its menu, or leave it on Auto.'},
   {img:'13-generator', where:'Programme', page:'programme-setup', title:'Build the programme',
-   text:'Click <b>Build the programme for every term</b>. It also runs by itself after you bring the sheet. Every lesson gets a sport and an area, groups on at the same time are spread across the sport\'s areas, and swimming or anything you changed by hand is kept when you build again.'},
+   text:'Click <b>Build the programme for every term</b>. It also runs by itself after you bring the sheet. Every lesson gets its sport (Auto lessons one from the list, chosen so groups on at the same time use different areas) and an area, and swimming or anything you changed by hand is kept when you build again.'},
   {img:'14-calendar', where:'Calendar & print', page:'calendar', title:'Read your calendar',
    text:'The programme is shown week by week, laid out like your timetable, with the sport and facility for every session. Green means generated, amber means changed by hand and red means a conflict. Use the filters to show a single term, class or teacher.'},
   {img:'15-fix-conflicts', where:'Calendar & print', page:'calendar', title:'Fix conflicts in one click',
