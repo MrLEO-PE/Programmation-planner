@@ -1369,23 +1369,25 @@ function renderTeacherWorkload(){
   const m = document.getElementById('main');
   m.appendChild(el(head('Step 1 · Timetable','By teacher','Same weekly timetable, flipped to show it by teacher instead of by class. Overlapping sessions for the same teacher are flagged in red.')));
 
-  const withTeacher = STATE.sessions.filter(s=>s.teacher && s.teacher.trim());
-  if(withTeacher.length===0){
-    m.appendChild(el(`<div class="empty">No sessions have a teacher assigned yet. Add teachers on the Classes & timetable page, or import from Excel.</div>`));
+  const teachers = allTeachers();
+  if(teachers.length===0){
+    m.appendChild(el(`<div class="empty">No sessions have a teacher assigned yet. Add teachers on the Classes &amp; lessons tab, or bring your timetable sheet.</div>`));
     return;
   }
+  // a lesson with several names ("Redha + AT") is in each of their weeks
+  const lessonsOf = t=>STATE.sessions.filter(s=>teaches(s, t));
+  const withWho = (s, t)=>{ const others = teacherNamesOf(s).filter(n=>!sameName(n, t)); return others.length ? ` (with ${others.join(', ')})` : ''; };
 
   // detect overlaps: same teacher, same day, overlapping time ranges
   function overlaps(a,b){ return a.start_time < b.end_time && b.start_time < a.end_time; }
-  const conflictIds = new Set();
-  const teachers = [...new Set(withTeacher.map(s=>s.teacher.trim()))].sort((a,b)=>naturalCollator.compare(a,b));
+  const conflictKeys = new Set(); // "teacher|lesson id", so a co-taught lesson is red only for the teacher who is double-booked
   teachers.forEach(t=>{
-    const mine = withTeacher.filter(s=>s.teacher.trim()===t);
+    const mine = lessonsOf(t);
     for(let d=0; d<7; d++){
       const dayMine = mine.filter(s=>s.day_of_week===d);
       for(let i=0;i<dayMine.length;i++){
         for(let j=i+1;j<dayMine.length;j++){
-          if(overlaps(dayMine[i], dayMine[j])){ conflictIds.add(dayMine[i].id); conflictIds.add(dayMine[j].id); }
+          if(overlaps(dayMine[i], dayMine[j])){ conflictKeys.add(t+'|'+dayMine[i].id); conflictKeys.add(t+'|'+dayMine[j].id); }
         }
       }
     }
@@ -1397,16 +1399,16 @@ function renderTeacherWorkload(){
   m.appendChild(summaryPanel);
   const sbody = summaryPanel.querySelector('#workloadSummaryBody');
   const byCount = teachers.map(t=>{
-    const mine = withTeacher.filter(s=>s.teacher.trim()===t);
-    const classNames = [...new Set(mine.map(s=>{ const c=byId(STATE.classes, s.class_id); return c?c.name:'?'; }))];
+    const mine = lessonsOf(t);
+    const classNames = [...new Set(mine.map(s=>((byId(STATE.classes, s.class_id)||{}).name||'?') + withWho(s, t)))];
     return {teacher:t, count: mine.length, classNames};
   }).sort((a,b)=>b.count-a.count);
   byCount.forEach(row=>{
     sbody.appendChild(el(`<tr><td><b>${esc(row.teacher)}</b></td><td class="mono">${row.count}</td><td>${esc(row.classNames.join(', '))}</td></tr>`));
   });
 
-  if(conflictIds.size>0){
-    m.appendChild(el(`<div class="conflict-box"><b>${conflictIds.size} overlapping session${conflictIds.size>1?'s':''} found</b>
+  if(conflictKeys.size>0){
+    m.appendChild(el(`<div class="conflict-box"><b>${conflictKeys.size} double-booked lesson${conflictKeys.size>1?'s':''} found</b>
       A teacher is scheduled for two classes at the same time on the same day — flagged in red in the grid below.</div>`));
   }
 
@@ -1418,16 +1420,16 @@ function renderTeacherWorkload(){
   m.appendChild(panel);
   const tbody = panel.querySelector('#workloadGridBody');
   teachers.forEach(t=>{
-    const mine = withTeacher.filter(s=>s.teacher.trim()===t);
+    const mine = lessonsOf(t);
     const cells = [0,1,2,3,4].map(dayIdx=>{
       const daySessions = mine.filter(s=>s.day_of_week===dayIdx).sort((a,b)=>a.start_time.localeCompare(b.start_time));
       if(daySessions.length===0) return `<td></td>`;
       const inner = daySessions.map(s=>{
         const c = byId(STATE.classes, s.class_id);
-        const isConflict = conflictIds.has(s.id);
+        const isConflict = conflictKeys.has(t+'|'+s.id);
         return `<div class="${isConflict?'status-conflict':'status-occupied'}" style="border-radius:6px;padding:4px 6px;margin-bottom:4px;">
           <div class="sport">${s.start_time.slice(0,5)}–${s.end_time.slice(0,5)}</div>
-          <div class="fac">${c?esc(c.name):'?'}</div>
+          <div class="fac">${c?esc(c.name):'?'}${esc(withWho(s, t))}</div>
         </div>`;
       }).join('');
       return `<td>${inner}</td>`;
@@ -2784,8 +2786,7 @@ function renderCalendar(){
 
   const perOptions = `<option value="">All periods</option>` + STATE.periods.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
   const clsOptions = `<option value="">All classes</option>` + STATE.classes.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
-  const teacherNames = [...new Set(STATE.sessions.map(s=>s.teacher && s.teacher.trim()).filter(Boolean))].sort((a,b)=>naturalCollator.compare(a,b));
-  const teacherOptions = `<option value="">All teachers</option>` + teacherNames.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('');
+  const teacherOptions = `<option value="">All teachers</option>` + allTeachers().map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('');
   const toolbar = el(`<div class="toolbar">
     <select id="calPeriod">${perOptions}</select>
     <select id="calClass">${clsOptions}</select>
@@ -2822,8 +2823,8 @@ function renderCalendar(){
   if(STATE._calTeacherFilter){
     entries = entries.filter(e=>{
       const sess = byId(STATE.sessions, e.session_id);
-      return sess && sess.teacher && sess.teacher.trim() === STATE._calTeacherFilter
-        || (coverOf(e.date, e.session_id)||{}).cover_teacher === STATE._calTeacherFilter;
+      const cover = (coverOf(e.date, e.session_id)||{}).cover_teacher;
+      return (sess && teaches(sess, STATE._calTeacherFilter)) || (cover && sameName(cover, STATE._calTeacherFilter));
     });
   }
 
@@ -3146,8 +3147,7 @@ function renderExport(){
   const m = document.getElementById('main');
   m.appendChild(el(head('Calendar &amp; print','Print &amp; export','Print any view, or download the programme as a spreadsheet.')));
 
-  const teacherNames = [...new Set(STATE.sessions.map(s=>s.teacher && s.teacher.trim()).filter(Boolean))].sort((a,b)=>naturalCollator.compare(a,b));
-  const teacherOptions = `<option value="">All teachers</option>` + teacherNames.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('');
+  const teacherOptions = `<option value="">All teachers</option>` + allTeachers().map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('');
   const panel = el(`<div class="panel"><h3>This week's schedule</h3>
     <p class="hint" style="margin-bottom:12px;">Monday–Friday of the upcoming week. Pick a teacher for just their classes, or "All teachers" for the whole school.</p>
     <div class="row">
@@ -3170,7 +3170,7 @@ function renderExport(){
   m.appendChild(otherPrints);
 
   m.appendChild(el(`<div class="panel"><h3>Staff timetables for the PE team (Excel)</h3>
-    <p class="hint" style="margin-bottom:12px;">One workbook with an "All staff" tab plus one tab per teacher. Each tab shows the full weekly timetable for every term, with that teacher's PE periods in <b style="background:#f9b26b;color:#1c2321;padding:0 4px;">orange</b> and swimming in <b style="background:#8db8e8;color:#1c2321;padding:0 4px;">blue</b>, each with its space. Generate each term first so every period shows where it's taught. Drop the file in the PE team's shared Google Drive folder: Drive opens it as a Google Sheet and keeps the colours.</p>
+    <p class="hint" style="margin-bottom:12px;">One workbook with an "All staff" tab plus one tab per teacher. Each tab shows the full weekly timetable for every term, with that teacher's PE periods in <b style="background:#f9b26b;color:#1c2321;padding:0 4px;">orange</b> and swimming in <b style="background:#8db8e8;color:#1c2321;padding:0 4px;">blue</b>, each with its space. Build the programme first so every period shows where it's taught. Drop the file in the PE team's shared Google Drive folder: Drive opens it as a Google Sheet and keeps the colours.</p>
     <button class="btn" onclick="exportStaffTimetables()">Download staff timetables (.xlsx)</button>
   </div>`));
 
@@ -3216,7 +3216,7 @@ function buildWeeklyScheduleContainer(teacher){
     const sess = byId(STATE.sessions, e.session_id);
     return sess ? {...e, _slot: sess.start_time.slice(0,5)+'–'+sess.end_time.slice(0,5), _teacher: (sess.teacher||'').trim()} : null;
   }).filter(Boolean);
-  const filtered = teacher ? withSession.filter(e=>e._teacher===teacher) : withSession;
+  const filtered = teacher ? withSession.filter(e=>teaches(byId(STATE.sessions, e.session_id), teacher)) : withSession;
   const slots = [...new Set(filtered.map(e=>e._slot))].sort();
 
   const title = teacher ? teacher : 'All teachers';
@@ -3236,7 +3236,8 @@ function buildWeeklyScheduleContainer(teacher){
           const cls = byId(STATE.classes, e.class_id);
           const sp = byId(STATE.sports, e.sport_id);
           const fac = byId(STATE.facilities, e.facility_id);
-          return `<div class="sport">${cls?esc(cls.name):'?'}${(!teacher && e._teacher) ? ' — '+esc(e._teacher) : ''}</div>
+          const others = teacher ? teacherNamesOf(byId(STATE.sessions, e.session_id)).filter(n=>!sameName(n, teacher)) : [];
+          return `<div class="sport">${cls?esc(cls.name):'?'}${(!teacher && e._teacher) ? ' — '+esc(e._teacher) : ''}${others.length ? ' (with '+esc(others.join(', '))+')' : ''}</div>
             <div class="fac">${sp?esc(sp.name):''}${fac?' · '+esc(fac.name):''}</div>`;
         }).join('<hr style="border:none;border-top:1px dashed var(--line);margin:3px 0;">');
         return `<td>${inner}</td>`;
@@ -3414,6 +3415,12 @@ function exportWorkbook(){
 
 /* "Mike/Fadzil" or "Adilah, Alan" -> each teacher on their own */
 function teacherNamesOf(s){ return (s.teacher||'').split(/[\/,+&]/).map(t=>t.trim()).filter(Boolean); }
+// everyone named in a lesson ("Redha + AT" counts for Redha and for AT); "Leo" and "leo" are one person
+function allTeachers(){
+  const seen = new Map();
+  STATE.sessions.forEach(s=>teacherNamesOf(s).forEach(t=>{ if(!seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t); }));
+  return [...seen.values()].sort((a,b)=>naturalCollator.compare(a,b));
+}
 
 const XL_ORANGE = 'F9B26B', XL_BLUE = '8DB8E8';
 
@@ -3443,10 +3450,7 @@ function buildStaffTimetableWorkbook(){
     if(f) i.facs.add(f.name);
   });
 
-  // one tab per teacher; "Leo" and "leo" are the same person
-  const teachers = new Map();
-  STATE.sessions.forEach(s=>teacherNamesOf(s).forEach(t=>{ if(!teachers.has(t.toLowerCase())) teachers.set(t.toLowerCase(), t); }));
-  const tabs = [null, ...[...teachers.values()].sort((a,b)=>naturalCollator.compare(a,b))];
+  const tabs = [null, ...allTeachers()]; // "All staff", then one tab per teacher
   const terms = STATE.periods.length ? STATE.periods : [null];
 
   const line = {style:'thin', color:{rgb:'BBBBBB'}};
