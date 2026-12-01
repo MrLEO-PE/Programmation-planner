@@ -101,6 +101,7 @@ tr:last-child td{border-bottom:none;}
 .status-generated{background:var(--court-dim);color:var(--court);}
 .status-manual{background:#fdf1de;color:var(--gold);}
 .status-swim{background:#dbe8f7;color:#1f4e79;}
+.status-todo{border:1px dashed var(--line);color:var(--muted);}
 
 /* calendar grid */
 .cal-wrap{overflow-x:auto;}
@@ -2782,7 +2783,7 @@ async function assignRescueFacility(entryId, facilityId){
 
 function renderCalendar(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('Calendar &amp; print','Calendar','Every generated and manual allocation, grouped by week — same layout as your weekly timetable, with the facility added to each session. Click a session to edit it.')));
+  m.appendChild(el(head('Calendar &amp; print','Calendar','Every lesson of your timetable, week by week, in the same order as your sheet. Each lesson shows its sport and area once the programme is built. Click a lesson to edit it.')));
 
   const perOptions = `<option value="">All periods</option>` + STATE.periods.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
   const clsOptions = `<option value="">All classes</option>` + STATE.classes.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
@@ -2800,6 +2801,7 @@ function renderCalendar(){
     <span><i style="background:#fdf1de"></i>Manually set / rescued</span>
     <span><i style="background:#dbe8f7"></i>Swimming (set on the Swimming page)</span>
     <span><i style="background:var(--danger-dim)"></i>Conflict — pick a free space in the cell</span>
+    <span><i style="border:1px dashed var(--muted)"></i>No sport yet — build the programme</span>
   </div>`);
   m.appendChild(legend);
 
@@ -2817,7 +2819,13 @@ function renderCalendar(){
     render();
   };
 
-  let entries = [...STATE.entries];
+  // every timetabled lesson on every teaching day, so the calendar reads like the timetable before any sport is set
+  const booked = new Set(STATE.entries.map(e=>e.date+'|'+e.session_id));
+  const todo = [];
+  STATE.periods.forEach(p=>STATE.sessions.forEach(s=>sessionDatesInPeriod(s, p).forEach(date=>{
+    if(!booked.has(date+'|'+s.id)) todo.push({date, session_id:s.id, class_id:s.class_id, period_id:p.id, status:'todo'});
+  })));
+  let entries = [...STATE.entries, ...todo];
   if(STATE._calPeriodFilter) entries = entries.filter(e=>e.period_id===STATE._calPeriodFilter);
   if(STATE._calClassFilter) entries = entries.filter(e=>e.class_id===STATE._calClassFilter);
   if(STATE._calTeacherFilter){
@@ -2829,7 +2837,7 @@ function renderCalendar(){
   }
 
   if(entries.length===0){
-    m.appendChild(el(`<div class="empty">No entries yet. Build the programme (Programme page) or check your filters.</div>`));
+    m.appendChild(el(`<div class="empty">No lessons to show. Bring your timetable (Timetable page) and add your terms (Terms &amp; holidays), or check your filters.</div>`));
     return;
   }
 
@@ -2856,12 +2864,18 @@ function renderCalendar(){
     (weeks[wk] = weeks[wk] || []).push(e);
   });
   const weekKeys = Object.keys(weeks).sort();
+  const sheetOrder = new Map(STATE.sessions.map((s,i)=>[s.id,i])); // sessions keep the order of the imported sheet
+  const dayHead = (wk, i)=>{
+    const d = new Date(wk+'T00:00:00'); d.setDate(d.getDate()+i);
+    const date = isoDay(d), off = STATE.unavailable.find(u=>u.date===date);
+    return `${DAYS[i]} <span class="hint">${date.slice(8)}/${date.slice(5,7)}</span>${off?`<br><span class="tag clay">${esc(off.label||'No school')}</span>`:''}`;
+  };
 
   weekKeys.forEach((wk, wkIndex)=>{
     const weekEntries = weeks[wk];
     const slots = [...new Set(weekEntries.map(e=>e._slot))].sort();
     const wkPanel = el(`<div class="panel ${wkIndex>0?'print-page-break':''}"><h3>Week of ${wk}</h3>
-      <div class="cal-wrap"><table class="cal"><thead><tr><th>Time</th>${DAYS.slice(0,5).map(d=>`<th>${d}</th>`).join('')}</tr></thead><tbody></tbody></table></div>
+      <div class="cal-wrap"><table class="cal"><thead><tr><th>Time</th>${[0,1,2,3,4].map(i=>`<th>${dayHead(wk,i)}</th>`).join('')}</tr></thead><tbody></tbody></table></div>
     </div>`);
     const tbody = wkPanel.querySelector('tbody');
     slots.forEach(slot=>{
@@ -2870,7 +2884,7 @@ function renderCalendar(){
           const dow = new Date(e.date+'T00:00:00').getDay();
           const idx = dow===0?6:dow-1;
           return idx===dayIdx && e._slot===slot;
-        });
+        }).sort((a,b)=>sheetOrder.get(a.session_id)-sheetOrder.get(b.session_id));
         if(matches.length===0) return `<td></td>`;
         const inner = matches.map(e=>{
           const cls = byId(STATE.classes, e.class_id);
@@ -2903,9 +2917,9 @@ function renderCalendar(){
                 onclick="event.stopPropagation(); clearRescueFacility('${e.id}')">Undo this choice</button>`;
             }
           }
-          return `<div class="status-${swim?'swim':e.status}" style="border-radius:6px;padding:4px 6px;margin-bottom:4px;cursor:pointer;" onclick="editEntry('${e.id}')">
+          return `<div class="status-${swim?'swim':e.status}" style="border-radius:6px;padding:4px 6px;margin-bottom:4px;${e.id?`cursor:pointer;" onclick="editEntry('${e.id}')"`:'"'}>
             <div class="sport">${cls?esc(cls.name):'?'}${teacher?' — '+esc(teacher):''}${cover?' → '+esc(cover)+' (cover)':''}</div>
-            <div class="fac">${sp?esc(sp.name):'unassigned'}${fac?' · '+esc(fac.name):''}${teacher?'':' · <span style="opacity:.75">no teacher set</span>'}</div>
+            <div class="fac">${sp?esc(sp.name):e.id?'unassigned':'no sport yet'}${fac?' · '+esc(fac.name):''}${teacher?'':' · <span style="opacity:.75">no teacher set</span>'}</div>
             ${rescue}
           </div>`;
         }).join('');
