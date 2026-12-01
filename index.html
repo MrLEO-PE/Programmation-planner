@@ -385,6 +385,45 @@ async function downloadBackup(){
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
 }
+/* Safety copies of everything, kept in this browser: one a day when the planner opens, and one just before anything
+   that removes a lot at once. The last SNAP_KEEP are kept; Settings → Your data lists them. */
+const SNAP_KEEP = 12;
+async function saveSnapshot(reason){
+  try{
+    const db = await localDb();
+    if(!db.schools.length) return;
+    const list = (await idbGet('snapshots')) || [];
+    const snap = {id: 'snap:'+Date.now(), at: new Date().toISOString(), day: isoDay(new Date()), reason};
+    await idbPut(snap.id, JSON.parse(JSON.stringify(db)));
+    list.unshift(snap);
+    for(const old of list.splice(SNAP_KEEP)) await idbDel(old.id);
+    await idbPut('snapshots', list);
+  }catch(err){ console.error('Safety copy failed', err); }
+}
+async function dailySnapshot(){
+  const list = (await idbGet('snapshots')) || [];
+  if(!list.some(x=>x.day===isoDay(new Date()) && x.reason==='daily copy')) await saveSnapshot('daily copy');
+}
+async function restoreSnapshot(id){
+  const snap = ((await idbGet('snapshots')) || []).find(x=>x.id===id);
+  if(!snap) return;
+  if(!confirm(`Go back to the copy from ${new Date(snap.at).toLocaleString()} (${snap.reason})?\n\nChanges made since then are undone. A copy of how things are now is kept first, so you can come back.`)) return;
+  const db = await idbGet(id);
+  if(!db){ alert('That copy is missing.'); return; }
+  await saveSnapshot('before going back to an older copy');
+  try{ await idbPut('db', db); }catch(err){ alert('Could not go back: ' + err.message); return; }
+  location.reload();
+}
+async function fillSnapshotList(){
+  const box = document.getElementById('snapList');
+  if(!box) return;
+  const list = (await idbGet('snapshots')) || [];
+  box.innerHTML = list.length ? `<table><thead><tr><th>When</th><th>Why</th><th></th></tr></thead><tbody>${list.map(x=>`<tr>
+    <td class="mono">${esc(new Date(x.at).toLocaleString())}</td><td>${esc(x.reason)}</td>
+    <td><button class="btn small secondary" onclick="restoreSnapshot('${x.id}')">Go back to this copy</button></td></tr>`).join('')}</tbody></table>`
+    : '<p class="hint">No copy yet: the first one is made the next time the planner opens.</p>';
+}
+
 async function restoreBackup(input){
   const file = input.files[0];
   input.value = '';
@@ -392,7 +431,8 @@ async function restoreBackup(input){
   let parsed = null;
   try{ parsed = JSON.parse(await file.text()); }catch(e){}
   if(!parsed || !parsed.db || !Array.isArray(parsed.db.schools)){ alert('That file is not a PE planner backup.'); return; }
-  if(!confirm(`Replace everything saved in this browser with the backup from ${String(parsed.saved_at||'an unknown date').slice(0,10)}?\n\nWhat is here now will be lost. Download a backup first if you want to keep it.`)) return;
+  if(!confirm(`Replace everything saved in this browser with the backup from ${String(parsed.saved_at||'an unknown date').slice(0,10)}?\n\nA safety copy of what is here now is kept first (Settings → Your data).`)) return;
+  await saveSnapshot('before restoring a backup file');
   TABLES.forEach(t=>{ parsed.db[t] = Array.isArray(parsed.db[t]) ? parsed.db[t].filter(r=>r && typeof r==='object' && typeof r.id==='string') : []; });
   try{ await idbPut('db', parsed.db); }catch(err){ alert('Could not restore: ' + err.message); return; }
   location.reload();
@@ -420,6 +460,7 @@ async function boot(){
   document.getElementById('loading').style.display='none';
   try{ navigator.storage && navigator.storage.persist && navigator.storage.persist(); }catch(e){} // ask the browser not to clear our data
   await loadSchools();
+  await dailySnapshot();
   document.getElementById('app').classList.add('ready');
   if(STATE.schools.length===0){ renderNoSchools(); return; }
   pickCurrentSchool();
@@ -495,7 +536,8 @@ async function createSchool(name){
 
 async function deleteSchool(id){
   const s = byId(STATE.schools, id);
-  if(!confirm(`Delete "${s?.name||'this school'}" and ALL of its data? This cannot be undone.`)) return;
+  if(!confirm(`Delete "${s?.name||'this school'}" and ALL of its data?\n\nA safety copy is kept first (Settings → Your data).`)) return;
+  await saveSnapshot(`before deleting the school "${s?.name||''}"`);
   await sb.from('schools').delete().eq('id', id);
   await loadSchools();
   if(STATE.currentSchoolId === id){
@@ -882,7 +924,7 @@ function renderImport(){
         ${STATE.importBatches.map(b=>`<option value="${b.id}">${esc(b.label)} (${b.session_count} sessions)</option>`).join('')}
       </select>
     </div>
-    <p class="hint" style="margin-bottom:14px;">Choosing a previous import here removes exactly what that import created (same rule as Undo — never touches anything used elsewhere) before adding this new parse. Use this when you've re-uploaded the same file with different splitting options above.</p>
+    <p class="hint" style="margin-bottom:14px;">Choosing a previous import here updates it with this sheet: lessons still in the sheet are kept with everything attached (swimming, sports, cover); only lessons no longer in it are removed. Use this when you've re-uploaded the same file with different splitting options above.</p>
     ` : ''}
     ${IMPORT.rows.some(r=>r.swim) ? (STATE.periods.length ? `
     <div class="field" style="max-width:420px;margin-bottom:14px;">
@@ -1218,6 +1260,7 @@ async function undoImportBatch(batchId){
   if(!batch){ alert('Could not find that import batch.'); return; }
   if(!confirm(`Undo this import? This removes:\n- ${batch.session_count} session(s) it created\n- any class or year group it created, but ONLY if nothing else has used them since\n\nClasses/year groups that already existed before this import, or that you've added other sessions to since, are left untouched.`)) return;
 
+  await saveSnapshot('before undoing an import');
   showLoading('Undoing this import — this can take a little while for large imports…');
   const result = await performUndoBatch(batchId);
   if(!result.ok){ hideLoading(); if(result.error) alert(result.error); return; }
@@ -1241,25 +1284,12 @@ async function commitImport(){
   const replaceBatchId = replaceSelect ? replaceSelect.value : '';
   if(replaceBatchId){
     const batch = STATE.importBatches.find(b=>b.id===replaceBatchId);
-    if(!confirm(`This will first remove everything from "${batch?batch.label:'that import'}" (same safe rule as Undo — only removes what's unused elsewhere), then add this new import. Continue?`)) return;
+    if(!confirm(`Update "${batch?batch.label:'that import'}" with this sheet?\n\nLessons still in the sheet are kept, with their swimming, sports, cover and areas. Only lessons no longer in the sheet are removed. A safety copy is made first.`)) return;
+    await saveSnapshot('before replacing an import');
   }
 
   showLoading('Importing — this can take a little while for large timetables…');
   try{
-
-  if(replaceBatchId){
-    const undoResult = await performUndoBatch(replaceBatchId);
-    if(!undoResult.ok){ if(undoResult.error) alert(undoResult.error); return; }
-    const hasErrors = (undoResult.classErrors && undoResult.classErrors.length) || (undoResult.ygErrors && undoResult.ygErrors.length);
-    if(hasErrors){
-      const lines = [...(undoResult.classErrors||[]).map(e=>'Class '+e), ...(undoResult.ygErrors||[]).map(e=>'Year group '+e)];
-      hideLoading();
-      const proceed = confirm(`Some old items from that import could not be removed:\n${lines.join('\n')}\n\nThe new import will still proceed, but you may end up with both the old and new versions side by side for those. Continue anyway?`);
-      showLoading('Importing — this can take a little while for large timetables…');
-      if(!proceed) return;
-    }
-    await loadAll(); // refresh STATE.classes/yearGroups/sessions before creating new ones below
-  }
 
   const ygSelections = {};
   IMPORT.uniqueClasses.forEach(cname=>{
@@ -1314,6 +1344,7 @@ async function commitImport(){
   const toInsert = [];
   const swimRows = []; // included "Sw" lessons, booked as swimming once their sessions exist
   let skippedDup = 0, skippedUnchecked = 0;
+  const kept = []; // lessons already here and still in the sheet: they stay, with everything attached to them
   IMPORT.rows.forEach((r,i)=>{
     const incl = document.getElementById('incl_'+i).checked;
     if(!incl){ skippedUnchecked++; return; }
@@ -1324,16 +1355,19 @@ async function commitImport(){
     const classId = classIdFor[className] || (STATE.classes.find(c=>c.name.toLowerCase()===className.toLowerCase())||{}).id;
     if(!classId){ return; }
     if(r.swim) swimRows.push({classId, day: r.day, start, end});
-    const dup = STATE.sessions.some(s=>s.class_id===classId && s.day_of_week===r.day && s.start_time.slice(0,5)===start && s.end_time.slice(0,5)===end);
-    if(dup){ skippedDup++; return; }
+    const dup = STATE.sessions.find(s=>s.class_id===classId && s.day_of_week===r.day && s.start_time.slice(0,5)===start && s.end_time.slice(0,5)===end);
+    if(dup){ skippedDup++; kept.push({sess: dup, teacher}); return; }
     toInsert.push({school_id: STATE.currentSchoolId, class_id: classId, day_of_week: r.day, start_time:start, end_time:end, teacher});
   });
 
-  if(toInsert.length || newClassIds.length || newYearGroupIds.length){
+  // replacing: the old import's lessons still in the sheet move into this import (teacher updated); the rest go
+  const keptOld = replaceBatchId ? kept.filter(k=>k.sess.import_batch_id===replaceBatchId) : [];
+  let removedOld = 0;
+  if(toInsert.length || newClassIds.length || newYearGroupIds.length || replaceBatchId){
     const {data: batch, error: batchErr} = await sb.from('import_batches').insert({
       school_id: STATE.currentSchoolId,
       label: (IMPORT.sheetName||'Import')+' — '+new Date().toLocaleString(),
-      session_count: toInsert.length,
+      session_count: toInsert.length + keptOld.length,
       created_class_ids: newClassIds,
       created_year_group_ids: newYearGroupIds,
     }).select().single();
@@ -1341,6 +1375,17 @@ async function commitImport(){
     if(toInsert.length){
       const tagged = toInsert.map(s=>({...s, import_batch_id: batch.id}));
       if(!await dbWrite(sb.from('pe_sessions').insert(tagged), 'import sessions')) return;
+    }
+    if(replaceBatchId){
+      for(const k of keptOld){
+        const change = {import_batch_id: batch.id};
+        if(k.teacher && k.teacher!==k.sess.teacher) change.teacher = k.teacher;
+        if(!await dbWrite(sb.from('pe_sessions').update(change).eq('id', k.sess.id), 'keep lesson')) return;
+      }
+      await loadAll();
+      removedOld = STATE.sessions.filter(s=>s.import_batch_id===replaceBatchId).length;
+      const undo = await performUndoBatch(replaceBatchId); // now only the lessons no longer in the sheet
+      if(!undo.ok){ if(undo.error) alert(undo.error); return; }
     }
   }
 
@@ -1359,7 +1404,7 @@ async function commitImport(){
   }
 
   hideLoading();
-  alert(`Import complete.${swimBooked ? `\n${swimBooked} classes booked as swimming in ${(byId(STATE.periods, swimTermId)||{}).name}.` : ''}\n${toInsert.length} sessions created.\n${newClassIds.length} new classes created.\n${newYearGroupIds.length} new year groups created.\n${skippedDup} sessions skipped (already existed).\n${skippedUnchecked} sessions skipped (unchecked).`);
+  alert(`Import complete.${swimBooked ? `\n${swimBooked} classes booked as swimming in ${(byId(STATE.periods, swimTermId)||{}).name}.` : ''}\n${toInsert.length} sessions created.\n${newClassIds.length} new classes created.\n${newYearGroupIds.length} new year groups created.\n${skippedDup} sessions skipped (already existed${keptOld.length ? `; ${keptOld.length} kept with their swimming, sports and cover` : ''}).${replaceBatchId ? `\n${removedOld} old sessions removed (no longer in the sheet).` : ''}\n${skippedUnchecked} sessions skipped (unchecked).`);
   IMPORT = { workbook:null, sheetName:null, rows:[], uniqueClasses:[], parseInfo:null, options: IMPORT.options };
   await loadAll();
   goPage('classes');
@@ -1582,6 +1627,7 @@ async function deleteAllClasses(){
   const typed = prompt(`This deletes all ${count} classes for this school, along with every one of their weekly sessions and any generated programme entries tied to them. Year groups, sports, and facilities are NOT touched.\n\nThis cannot be undone. Type DELETE to confirm.`);
   if(typed!=='DELETE') return;
   showLoading('Deleting all classes…');
+  await saveSnapshot('before deleting all classes');
   if(!await dbWrite(sb.from('classes').delete().eq('school_id', STATE.currentSchoolId), 'delete all classes')){ hideLoading(); return; }
   await loadAll(); render();
   hideLoading();
@@ -2170,6 +2216,7 @@ async function importProgrammeSheet(input){
   const skipped = [...new Set(rows.filter(r=>!r.yg || !r.p).map(r=>!r.yg ? r.year : r.term))];
   if(ok.some(r=>STATE.ygSports.some(l=>l.year_group_id===r.yg.id && inScope(l, r.p.id)))
      && !confirm('This replaces the sports already listed for the year groups and terms in this sheet. Continue?')) return;
+  await saveSnapshot('before bringing a programme sheet');
   showLoading('Reading the programme…');
   try{
     for(const a of areas) if(!await saveSportAreas(a.sport, a.areas)) return;
@@ -2212,7 +2259,9 @@ function renderProgrammeSetup(){
     Tab <b>Areas</b>: Sport, Areas, best first, e.g. "Football | Field 1, Field 2, MPH 1" (MPH 1 as the backup).</p></div>`));
 
   const terms = termsInOrder();
-  if(STATE._setupPeriodId!==YEAR && !byId(STATE.periods, STATE._setupPeriodId)) STATE._setupPeriodId = YEAR;
+  // first visit: open the whole year, unless your lists are only set term by term
+  if(STATE._setupPeriodId!==YEAR && !byId(STATE.periods, STATE._setupPeriodId))
+    STATE._setupPeriodId = STATE.ygSports.some(l=>!l.period_id) ? YEAR : ((terms.find(p=>STATE.ygSports.some(l=>l.period_id===p.id))||{}).id || YEAR);
   const pid = STATE._setupPeriodId, isYear = pid===YEAR;
   const panel = el(`<div class="panel"><h3>Sports by year group</h3>
     <div class="field" style="max-width:380px;"><label>For</label><select onchange="switchSetupPeriod(this.value)">
@@ -2228,7 +2277,8 @@ function renderProgrammeSetup(){
     const inYg = STATE.classes.filter(c=>c.year_group_id===yg.id), yearList = listText(yg.id, YEAR);
     ['', ...groupsOf(yg.id)].forEach(g=>{
       const n = g ? inYg.filter(c=>groupOf(c)===g).length : 0;
-      const hint = g ? `same as ${yg.name}` : !isYear && yearList ? `whole year: ${yearList}` : isYear ? 'e.g. Football, Volleyball, Athletics T3' : 'e.g. Football, Volleyball';
+      const termLists = isYear && !g ? terms.filter(p=>listRows(yg.id, p.id).length).map(p=>`${p.name}: ${listText(yg.id, p.id)}`) : [];
+      const hint = g ? `same as ${yg.name}` : termLists.length ? `set term by term (${termLists.join(' · ')})` : !isYear && yearList ? `whole year: ${yearList}` : isYear ? 'e.g. Football, Volleyball, Athletics T3' : 'e.g. Football, Volleyball';
       const label = g ? `<span style="padding-left:14px;">↳ ${g} <span class="hint">${n} class${n===1?'':'es'}</span></span>` : `<b>${esc(yg.name)}</b>`;
       tbody.appendChild(el(`<tr><td>${label}</td><td><input type="text" id="spl-${yg.id}-${g||'all'}" style="width:100%;" value="${esc(listText(yg.id, pid, g))}" placeholder="${esc(hint)}" onchange="editSportList('${yg.id}', this, '${g}')"></td></tr>`));
     });
@@ -3227,14 +3277,15 @@ function copyCoverText(btn){
 
 /* ---- Weather: rain closes outdoor areas, a storm closes covered ones too ---- */
 const AREA_KINDS = {indoor:'Indoor', covered:'Covered — fine in rain, closed in a storm', outdoor:'Outdoor — closed in rain and storms'};
-const WEATHER_LABEL = {rain:'Rain', storm:'Storm'};
+const WEATHER_LABEL = {rain:'Rain', storm:'Storm', aqi:'Air pollution (AQI)'};
 // shortcut: an area with no type set is guessed from its name; set it on the All areas tab when the guess is wrong
 const areaKind = f=>f.kind || (/field|pitch|track|oval|grass|turf|outdoor|playground/i.test(f.name) ? 'outdoor' : 'indoor');
-const closedBy = (f, weather)=>weather==='storm' ? areaKind(f)!=='indoor' : areaKind(f)==='outdoor';
+// shortcut: AQI closes outdoor and covered areas like a storm (covered areas still breathe outside air); indoor stays open
+const closedBy = (f, weather)=>weather==='rain' ? areaKind(f)==='outdoor' : areaKind(f)!=='indoor';
 // the worst weather at this lesson's time on this date ('storm' beats 'rain'), or null
 function weatherAt(date, sess){
   const hits = STATE.weather.filter(w=>w.date===date && (w.part==='day' || (w.part==='am')===(sess.start_time.slice(0,5) < MORNING_ENDS)));
-  return hits.some(w=>w.kind==='storm') ? 'storm' : hits.length ? 'rain' : null;
+  return hits.some(w=>w.kind==='storm') ? 'storm' : hits.some(w=>w.kind==='aqi') ? 'aqi' : hits.length ? 'rain' : null;
 }
 /* Lessons on this date whose area the weather closes, each with a safe area to go to: the sport's own areas first,
    best first, then any free indoor area; to = null when nothing safe is free. Older year groups choose first. */
@@ -3317,7 +3368,7 @@ function coverDayPanel(date){
 
 function renderCover(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('Day to day','Cover','When a PE teacher is away, add it here: each lesson they miss gets a free PE colleague, the one with the fewest covers so far. On a rainy or stormy day, add a weather alert: lessons in areas it closes get a safe area. Check the list, then copy the message to share.')));
+  m.appendChild(el(head('Day to day','Cover','When a PE teacher is away, add it here: each lesson they miss gets a free PE colleague, the one with the fewest covers so far. On a rainy or stormy day, or when the air quality is bad, add an alert: lessons in areas it closes get a safe area. Check the list, then copy the message to share.')));
   const staff = peStaff();
   if(!staff.length){ m.appendChild(el(`<div class="empty">No teachers yet. Import your timetable first.</div>`)); return; }
   const today = isoDay(new Date());
@@ -3330,13 +3381,13 @@ function renderCover(){
     <div class="field"><label>Reason (optional)</label><input type="text" id="absReason" placeholder="e.g. sick, course"></div>
     <button class="btn" style="align-self:flex-end;" onclick="addAbsence()">Add and find cover</button>
   </div><p class="hint">A few days: set From and To. Weekends, holidays and days outside your terms are skipped.</p></div>`));
-  m.appendChild(el(`<div class="panel"><h3>Weather alert</h3><div class="row">
+  m.appendChild(el(`<div class="panel"><h3>Weather &amp; air quality alert</h3><div class="row">
     <div class="field"><label>Date</label><input type="date" id="wxDate" value="${today}"></div>
     <div class="field"><label>When</label><select id="wxPart">
       <option value="day">Whole day</option><option value="am">Morning (lessons before 12:00)</option><option value="pm">Afternoon (lessons from 12:00)</option></select></div>
     <div class="field"><label>Weather</label><select id="wxKind">
-      <option value="rain">Rain: outdoor areas closed</option><option value="storm">Storm: outdoor and covered areas closed</option></select></div>
-    <div class="field"><label>Note (optional)</label><input type="text" id="wxNote" placeholder="e.g. lightning warning"></div>
+      <option value="rain">Rain: outdoor areas closed</option><option value="storm">Storm: outdoor and covered areas closed</option><option value="aqi">Air pollution (AQI): outdoor and covered areas closed</option></select></div>
+    <div class="field"><label>Note (optional)</label><input type="text" id="wxNote" placeholder="e.g. lightning warning, AQI 180"></div>
     <button class="btn" style="align-self:flex-end;" onclick="addWeather()">Add and move lessons</button>
   </div><p class="hint">Each lesson in a closed area goes to its sport's next area that is safe and free, else any free indoor area. Set which areas are indoor, covered or outdoor on Programme → All areas.</p></div>`));
 
@@ -3360,7 +3411,7 @@ function renderCover(){
     m.appendChild(list);
   }
   if(STATE.weather.length){
-    const list = el(`<div class="panel"><h3>All weather alerts</h3><table><thead><tr><th>Date</th><th>When</th><th>Weather</th><th>Note</th><th></th></tr></thead><tbody></tbody></table></div>`);
+    const list = el(`<div class="panel"><h3>All weather &amp; air quality alerts</h3><table><thead><tr><th>Date</th><th>When</th><th>Weather</th><th>Note</th><th></th></tr></thead><tbody></tbody></table></div>`);
     [...STATE.weather].sort((a,b)=>b.date.localeCompare(a.date)).forEach(w=>list.querySelector('tbody').appendChild(el(`<tr>
       <td class="mono">${w.date}</td><td>${PART_LABEL[w.part]}</td><td>${WEATHER_LABEL[w.kind]}</td><td>${esc(w.note||'')}</td>
       <td><button class="btn small danger" onclick="deleteRow('weather','${w.id}')">Delete</button></td></tr>`)));
@@ -3808,8 +3859,12 @@ function renderSettings(){
       <button class="btn" onclick="downloadBackup()">Download backup (.json)</button>
       <label class="btn secondary" style="cursor:pointer;">Restore from backup…<input type="file" accept=".json,application/json" hidden onchange="restoreBackup(this)"></label>
     </div>
+    <h3 style="margin-top:22px;">Safety copies</h3>
+    <p class="hint">Made by themselves: one a day, and one just before anything that removes a lot at once (replacing or undoing an import, deleting all classes, bringing a programme sheet, restoring a backup). If something you filled in is gone, go back to a copy from before.</p>
+    <div id="snapList" style="margin-top:8px;"><p class="hint">Loading…</p></div>
   </div>`);
   m.appendChild(acc);
+  fillSnapshotList();
 
   const debugPanel = el(`<div class="panel"><h3>Diagnostics</h3>
     <div class="row">
