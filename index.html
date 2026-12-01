@@ -833,7 +833,7 @@ function renderImport(){
   }
 
   if(!IMPORT.rows.length){
-    if(IMPORT.workbook) m.appendChild(el(`<div class="conflict-box"><b>No lessons found in this sheet</b>The planner reads a grid with days across the top, the period and time columns just left of Monday, and each lesson as a class on line 1 and teacher(s) on line 2. Pick another sheet above, or upload the "All-staff-PE-timetable" Excel instead.</div>`));
+    if(IMPORT.workbook) m.appendChild(el(`<div class="conflict-box"><b>No lessons found in this sheet</b>The planner reads a grid with days across the top, PERIOD and TIME columns left of Monday, and each lesson as a class on line 1 and teacher(s) on line 2. Pick another sheet above, or upload the "All-staff-PE-timetable" Excel instead.</div>`));
     return;
   }
 
@@ -1002,7 +1002,7 @@ function parseCurrentSheet(){
 
 const DAY_NAMES = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY'];
 
-const SWIM_MARK = /\s+(sw|swim|swimming)\s*$/i;
+const SWIM_MARK = /[\s·]+(sw|swim|swimming)\s*$/i; // "5S Sw", "5S (23) · Swim"
 function parseTimetableSheet(sheet, options){
   options = options || {primarySplit:true, secondarySplit:true};
   if(!sheet['!ref']) throw new Error('This sheet appears to be empty.');
@@ -1043,10 +1043,15 @@ function parseTimetableSheet(sheet, options){
     daySpan[dayIdx] = m ? (m.e.c - m.s.c + 1) : 1;
   });
 
-  // 2. period/time columns: assume immediately left of the first day column
+  // 2. period/time columns: the ones headed PERIOD and TIME (a "Level" column may sit
+  //    between them and Monday), else the two just left of the first day column
   const firstDayCol = Math.min(...Object.values(dayCols));
-  const periodCol = Math.max(range.s.c, firstDayCol-2);
-  const timeCol = Math.max(range.s.c, firstDayCol-1);
+  const headed = (word, fallback)=>{
+    for(let c=range.s.c; c<firstDayCol; c++) if(cellAt(headerRow,c).trim().toUpperCase()===word) return c;
+    return Math.max(range.s.c, fallback);
+  };
+  const periodCol = headed('PERIOD', firstDayCol-2);
+  const timeCol = headed('TIME', firstDayCol-1);
 
   const rows = [];
   let currentTimeText = '';
