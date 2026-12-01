@@ -51,6 +51,7 @@ input,select,textarea{font-family:"IBM Plex Mono",Menlo,monospace;font-size:13.5
 .navbtn.active{background:var(--court);color:#fff;}
 .navbtn .num{font-family:"IBM Plex Mono",monospace;font-size:10.5px;color:#8f9c96;width:16px;}
 .navbtn.active .num{color:#d8ede7;}
+.navsec{font-family:"IBM Plex Mono",monospace;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#7d8a84;margin:14px 10px 4px;}
 .sidebar-foot{margin-top:auto;padding:10px 6px 0;border-top:1px solid #33403c;font-size:12px;color:#9a998f;}
 .sidebar-foot button{background:none;border:none;color:#cfccc0;text-decoration:underline;padding:0;font-size:12px;margin-top:6px;}
 
@@ -221,20 +222,16 @@ tr:last-child td{border-bottom:none;}
       <div class="name"><b>PE Programme<br>Planner</b><span id="schoolNameTag">SCHOOL</span></div>
     </div>
     <div id="schoolSwitcher" style="margin-bottom:14px;"></div>
-    <button class="navbtn active" data-page="dashboard" onclick="goPage('dashboard')"><span class="num">00</span>Dashboard</button>
-    <button class="navbtn" data-page="cover" onclick="goPage('cover')"><span class="num">00b</span>Cover</button>
-    <button class="navbtn" data-page="classes" onclick="goPage('classes')"><span class="num">01</span>Classes &amp; timetable</button>
-    <button class="navbtn" data-page="import" onclick="goPage('import')"><span class="num">01b</span>Import from Excel</button>
-    <button class="navbtn" data-page="workload" onclick="goPage('workload')"><span class="num">01c</span>Teacher workload</button>
-    <button class="navbtn" data-page="sports" onclick="goPage('sports')"><span class="num">02</span>Sports</button>
-    <button class="navbtn" data-page="facilities" onclick="goPage('facilities')"><span class="num">03</span>Facilities</button>
-    <button class="navbtn" data-page="periods" onclick="goPage('periods')"><span class="num">04</span>Periods &amp; dates</button>
-    <button class="navbtn" data-page="programme-setup" onclick="goPage('programme-setup')"><span class="num">05</span>Programme setup</button>
-    <button class="navbtn" data-page="swimming" onclick="goPage('swimming')"><span class="num">05b</span>Swimming</button>
-    <button class="navbtn" data-page="generator" onclick="goPage('generator')"><span class="num">06</span>Generator</button>
-    <button class="navbtn" data-page="calendar" onclick="goPage('calendar')"><span class="num">07</span>Calendar / grid</button>
-    <button class="navbtn" data-page="export" onclick="goPage('export')"><span class="num">08</span>Export / print</button>
-    <button class="navbtn" data-page="settings" onclick="goPage('settings')"><span class="num">09</span>Settings</button>
+    <button class="navbtn active" data-page="dashboard" onclick="goPage('dashboard')"><span class="num">⌂</span>Home</button>
+    <div class="navsec">Set up, once a year</div>
+    <button class="navbtn" data-page="import classes workload" onclick="goPage('import')"><span class="num">1</span>Timetable</button>
+    <button class="navbtn" data-page="periods" onclick="goPage('periods')"><span class="num">2</span>Terms &amp; holidays</button>
+    <button class="navbtn" data-page="programme-setup sports facilities" onclick="goPage('programme-setup')"><span class="num">3</span>Programme</button>
+    <button class="navbtn" data-page="swimming" onclick="goPage('swimming')"><span class="num">4</span>Swimming</button>
+    <div class="navsec">Use</div>
+    <button class="navbtn" data-page="calendar export" onclick="goPage('calendar')"><span class="num">·</span>Calendar &amp; print</button>
+    <button class="navbtn" data-page="cover" onclick="goPage('cover')"><span class="num">·</span>Cover</button>
+    <button class="navbtn" data-page="settings" onclick="goPage('settings')"><span class="num">·</span>Settings</button>
     <button class="navbtn" onclick="openTutorial()"><span class="num">?</span>Tutorial</button>
     <div class="sidebar-foot">
       <div>Saved in this browser.</div>
@@ -591,10 +588,11 @@ function goPage(page){
     return;
   }
   currentPage = page;
-  document.querySelectorAll('.navbtn').forEach(b=>b.classList.toggle('active', b.dataset.page===page));
+  document.querySelectorAll('.navbtn').forEach(b=>b.classList.toggle('active', (b.dataset.page||'').split(' ').includes(page)));
   render();
 }
 
+const PAGE_TABS = {import:'Bring the sheet', classes:'Classes & lessons', workload:'By teacher', 'programme-setup':'Sports by year group', sports:'Sports & areas', facilities:'All areas', calendar:'Calendar', export:'Print & export'};
 function render(){
   const map = {
     dashboard: renderDashboard,
@@ -606,7 +604,6 @@ function render(){
     periods: renderPeriods,
     'programme-setup': renderProgrammeSetup,
     swimming: renderSwimming,
-    generator: renderGenerator,
     calendar: renderCalendar,
     cover: renderCover,
     export: renderExport,
@@ -617,6 +614,8 @@ function render(){
   try{
     // identifies the printout on paper; hidden on screen via CSS
     main.appendChild(el(`<div class="print-header"><b>${esc(STATE.school && STATE.school.name ? STATE.school.name : 'PE Programme')}</b> — printed ${new Date().toLocaleDateString()}</div>`));
+    const group = [...document.querySelectorAll('.navbtn')].map(b=>(b.dataset.page||'').split(' ')).find(g=>g.length>1 && g.includes(currentPage));
+    if(group) main.appendChild(el(`<div class="toolbar">${group.map(p=>`<button class="btn small ${p===currentPage?'':'secondary'}" onclick="goPage('${p}')">${PAGE_TABS[p]}</button>`).join('')}</div>`));
     (map[currentPage] || renderDashboard)();
   }catch(err){
     console.error('render() failed on page', currentPage, err);
@@ -718,29 +717,33 @@ async function dbWrite(promise, label){
 function renderDashboard(){
   const m = document.getElementById('main');
   const conflicts = STATE.entries.filter(e=>e.status==='conflict').length;
-  m.appendChild(el(head('Overview','Dashboard', `Everything below comes from ${esc(STATE.school.name)||'your school'}'s own data — nothing here is pre-loaded.`)));
+  m.appendChild(el(head('Overview','Home', `Everything below comes from ${esc(STATE.school.name)||'your school'}'s own data — nothing here is pre-loaded.`)));
 
   const stats = el(`<div class="stat-row">
     <div class="stat"><div class="n">${STATE.classes.length}</div><div class="l">Classes</div></div>
     <div class="stat"><div class="n">${STATE.sessions.length}</div><div class="l">Weekly sessions</div></div>
     <div class="stat"><div class="n">${STATE.sports.length}</div><div class="l">Sports</div></div>
-    <div class="stat"><div class="n">${STATE.facilities.length}</div><div class="l">Facilities</div></div>
-    <div class="stat"><div class="n">${STATE.periods.length}</div><div class="l">Periods</div></div>
+    <div class="stat"><div class="n">${STATE.facilities.length}</div><div class="l">Areas</div></div>
+    <div class="stat"><div class="n">${STATE.periods.length}</div><div class="l">Terms</div></div>
     <div class="stat"><div class="n" style="color:${conflicts?'var(--danger)':'var(--court)'}">${conflicts}</div><div class="l">Conflicts</div></div>
   </div>`);
   m.appendChild(stats);
 
+  const today = isoDay(new Date());
+  const missed = STATE.absences.length && schoolDays(today, today).length ? missedLessons(today) : [];
+  if(missed.length){
+    const open = missed.filter(x=>!(coverOf(today, x.sess.id)||{}).cover_teacher).length;
+    m.appendChild(el(`<div class="panel"><h3>Today</h3><p>${missed.length} lesson${missed.length>1?'s':''} to cover${open ? `, <b>${open} not covered yet</b>` : ', all covered'}.</p>
+      <button class="btn small" style="margin-top:8px;" onclick="goPage('cover')">Open Cover →</button></div>`));
+  }
+
   const steps = [
-    ['School name', !!STATE.school.name, 'settings'],
-    ['Year groups & classes', STATE.classes.length>0, 'classes'],
-    ['Weekly PE sessions', STATE.sessions.length>0, 'classes'],
-    ['Sports & facilities', STATE.sports.length>0 && STATE.facilities.length>0, 'sports'],
-    ['Periods & unavailable dates', STATE.periods.length>0, 'periods'],
-    ['Year-group programme choices', STATE.ygSports.length>0, 'programme-setup'],
-    ['Primary swimming (per term)', STATE.entries.some(e=>e.status==='manual' && isSwimEntry(e)), 'swimming'],
-    ['Programme generated', STATE.entries.length>0, 'generator'],
+    ['1 · Timetable: bring your timetable sheet', STATE.sessions.length>0, 'import'],
+    ['2 · Terms & holidays', STATE.periods.length>0, 'periods'],
+    ['3 · Programme: bring your programme sheet, then build', STATE.entries.some(e=>e.status!=='manual'), 'programme-setup'],
+    ['4 · Swimming (primary, per term)', STATE.entries.some(e=>e.status==='manual' && isSwimEntry(e)), 'swimming'],
   ];
-  const panel = el(`<div class="panel"><h3>Setup checklist</h3><table><tbody></tbody></table></div>`);
+  const panel = el(`<div class="panel"><h3>Set up, once a year</h3><table><tbody></tbody></table></div>`);
   const tbody = panel.querySelector('tbody');
   steps.forEach(([label, done, page])=>{
     tbody.appendChild(el(`<tr>
@@ -753,7 +756,7 @@ function renderDashboard(){
 
   if(conflicts>0){
     m.appendChild(el(`<div class="conflict-box"><b>${conflicts} unresolved conflict${conflicts>1?'s':''}</b>
-      No compatible facility was free for these sessions. Open the Generator or Calendar to review and reassign them manually.</div>`));
+      No compatible facility was free for these sessions. Open the Calendar to pick a free area for them.</div>`));
   }
 }
 
@@ -768,7 +771,7 @@ let IMPORT = { workbook:null, sheetName:null, rows:[], uniqueClasses:[], parseIn
 
 function renderImport(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('01b · Import','Import from Excel','Upload the PE staff timetable and review what was found before anything is saved.')));
+  m.appendChild(el(head('Step 1 · Timetable','Bring your timetable sheet','Upload the PE staff timetable and review what was found before anything is saved.')));
 
   const uploadPanel = el(`<div class="panel"><h3>1. Upload file</h3>
     <input type="file" id="importFile" accept=".xlsx,.xls,.csv" onchange="handleImportFile(this)">
@@ -1364,7 +1367,7 @@ async function commitImport(){
    --------------------------------------------------------- */
 function renderTeacherWorkload(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('01c · Staff','Teacher workload','Same weekly timetable, flipped to show it by teacher instead of by class. Overlapping sessions for the same teacher are flagged in red.')));
+  m.appendChild(el(head('Step 1 · Timetable','By teacher','Same weekly timetable, flipped to show it by teacher instead of by class. Overlapping sessions for the same teacher are flagged in red.')));
 
   const withTeacher = STATE.sessions.filter(s=>s.teacher && s.teacher.trim());
   if(withTeacher.length===0){
@@ -1438,7 +1441,7 @@ function renderTeacherWorkload(){
    --------------------------------------------------------- */
 function renderWeeklyTimetableGrid(){
   if(STATE.sessions.length===0){
-    return el(`<div class="panel"><h3>Weekly timetable overview</h3><div class="empty">No sessions yet — add classes and sessions below, or import from Excel (page 01b).</div></div>`);
+    return el(`<div class="panel"><h3>Weekly timetable overview</h3><div class="empty">No sessions yet — add classes and sessions below, or bring your timetable sheet (Bring the sheet tab).</div></div>`);
   }
   // group sessions by a common start-end time slot, across all classes/days
   const slotKey = s => s.start_time.slice(0,5)+'–'+s.end_time.slice(0,5);
@@ -1466,7 +1469,7 @@ function renderWeeklyTimetableGrid(){
 
 function renderClasses(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('01 · Structure','Classes &amp; timetable',`Create year groups, classes, and each class's weekly PE sessions. (${STATE.classes.length} class${STATE.classes.length===1?'':'es'} loaded for this school)`)));
+  m.appendChild(el(head('Step 1 · Timetable','Classes &amp; lessons',`Create year groups, classes, and each class's weekly PE sessions. (${STATE.classes.length} class${STATE.classes.length===1?'':'es'} loaded for this school)`)));
 
   m.appendChild(renderWeeklyTimetableGrid());
 
@@ -1593,11 +1596,11 @@ async function deleteRow(table, id){
    --------------------------------------------------------- */
 function renderSports(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('02 · Catalogue','Sports','Add the sports your school offers and the facilities each one can be played on.')));
+  m.appendChild(el(head('Step 3 · Programme','Sports &amp; areas','Each sport and the areas it can use. Groups on at the same time are spread across them, first area first.')));
   const facOptions = STATE.facilities.map(f=>`<label class="chip" style="cursor:pointer;"><input type="checkbox" value="${f.id}" style="margin-right:6px;">${esc(f.name)}</label>`).join('');
   const panel = el(`<div class="panel"><h3>Add a sport</h3>
     <div class="field" style="max-width:320px;margin-bottom:10px;"><label>Sport name</label><input type="text" id="newSportName" placeholder="e.g. Basketball"></div>
-    <div class="field"><label>Possible facilities</label><div class="select-multi" id="newSportFacs">${facOptions || '<span class="hint">Add facilities first (page 03) to link them here — you can still create the sport now.</span>'}</div></div>
+    <div class="field"><label>Possible facilities</label><div class="select-multi" id="newSportFacs">${facOptions || '<span class="hint">Add areas first (All areas tab) to link them here — you can still create the sport now.</span>'}</div></div>
     <button class="btn" style="margin-top:12px;" onclick="addSport()">Add sport</button>
   </div>`);
   m.appendChild(panel);
@@ -1645,7 +1648,7 @@ async function linkFacility(sportId){
    --------------------------------------------------------- */
 function renderFacilities(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('03 · Catalogue','Facilities','List every space PE can take place in. No capacity needed — the school knows how each one works.')));
+  m.appendChild(el(head('Step 3 · Programme','All areas','List every space PE can take place in. No capacity needed — the school knows how each one works.')));
   const panel = el(`<div class="panel"><h3>Add a facility</h3>
     <div class="row">
       <div class="field"><label>Facility name</label><input type="text" id="newFacName" placeholder="e.g. Sports Hall"></div>
@@ -1804,7 +1807,7 @@ async function commitCalendarImport(){
    --------------------------------------------------------- */
 function renderPeriods(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('04 · Calendar','Periods &amp; unavailable dates','Define your terms and every date PE cannot run — holidays, national days, events, anything else.')));
+  m.appendChild(el(head('Step 2','Terms &amp; holidays','Define your terms and every date PE cannot run — holidays, national days, events, anything else.')));
 
   // --- import from an academic calendar PDF ---
   const impPanel = el(`<div class="panel"><h3>Import from academic calendar (PDF)</h3>
@@ -1919,188 +1922,183 @@ async function addUnavailable(){
 }
 
 /* ---------------------------------------------------------
-   PROGRAMME SETUP (year group -> sports)
+   PROGRAMME: sports per year group, term and weekly lesson.
+   Several sports in one lesson run one after the other in
+   blocks of weeks; groups on at the same time are spread
+   across each sport's areas when the programme is built.
    --------------------------------------------------------- */
-function renderProgrammeSetup(){
-  const m = document.getElementById('main');
-  m.appendChild(el(head('05 · Planning','Programme setup','Choose which sports each year group does — separately for each term, so the generator uses the right sports and facilities per term.')));
-  if(STATE.yearGroups.length===0 || STATE.sports.length===0){
-    m.appendChild(el(`<div class="empty">Add at least one year group (page 01) and one sport (page 02) before setting up the programme.</div>`));
-    return;
-  }
-  if(STATE.periods.length===0){
-    m.appendChild(el(`<div class="empty">Add at least one period/term (page 04) first — the programme is now set up per term.</div>`));
-    return;
-  }
-
-  // which term is being edited
-  if(!STATE._setupPeriodId || !STATE.periods.some(p=>p.id===STATE._setupPeriodId)){
-    STATE._setupPeriodId = STATE.periods[0].id;
-  }
-  const pid = STATE._setupPeriodId;
-  const currentPeriod = byId(STATE.periods, pid);
-  const termWeeks = weeksInPeriod(currentPeriod);
-
-  const selPanel = el(`<div class="panel"><h3>Term</h3>
-    <div class="row">
-      <div class="field" style="max-width:360px;"><label>Setting up sports for</label>
-        <select id="setupPeriodSelect" onchange="switchSetupPeriod(this.value)">
-          ${STATE.periods.map(p=>`<option value="${p.id}" ${p.id===STATE._setupPeriodId?'selected':''}>${esc(p.name)} (${p.start_date} → ${p.end_date})</option>`).join('')}
-        </select>
-      </div>
-    </div>
-    <p class="hint">Each term has its own sport selection. The generator uses whichever term you pick when you run it. <b>This term runs ${termWeeks} teaching week${termWeeks===1?'':'s'}</b> (calculated from its dates, minus any fully unavailable weeks).</p>
-  </div>`);
-  m.appendChild(selPanel);
-
-  const legacy = STATE.ygSports.filter(l=>!l.period_id);
-  if(legacy.length){
-    m.appendChild(el(`<div class="conflict-box" style="border-color:var(--gold);background:#fdf1de;color:var(--gold);">
-      <b>${legacy.length} selection(s) from before terms existed</b>
-      These aren't tied to any term. They're still used as a fallback when a term has no selections of its own — tick the sports you want for each term below to replace them.</div>`));
-  }
-
-  const earlierTerms = STATE.periods.filter(p=>p.start_date < currentPeriod.start_date);
-  STATE.yearGroups.forEach(yg=>{
-    const links = STATE.ygSports.filter(l=>l.year_group_id===yg.id && l.period_id===pid);
-    const chosen = links.map(l=>l.sport_id);
-    const totalWeeks = links.reduce((sum,l)=>sum+(l.weeks||4),0);
-    // what this year group already did, so Terms 2–3 bring new sports
-    const done = earlierTerms.map(p=>({p, sports: STATE.ygSports.filter(l=>l.year_group_id===yg.id && l.period_id===p.id).map(l=>byId(STATE.sports, l.sport_id)).filter(Boolean)})).filter(d=>d.sports.length);
-    const doneIds = new Set(done.flatMap(d=>d.sports.map(sp=>sp.id)));
-    const repeats = chosen.filter(id=>doneIds.has(id)).map(id=>byId(STATE.sports, id)).filter(Boolean);
-    const panel = el(`<div class="panel"><h3>${esc(yg.name)}</h3>
-      ${done.length ? `<p class="hint" style="margin-bottom:8px;">${done.map(d=>`${esc(d.p.name)}: ${esc(d.sports.map(sp=>sp.name).join(', '))}`).join(' · ')}</p>` : ''}
-      ${repeats.length ? `<p style="margin-bottom:8px;"><span class="tag clay">repeats an earlier term: ${esc(repeats.map(sp=>sp.name).join(', '))}</span></p>` : ''}
-      <div class="select-multi" id="yg_${yg.id}"></div>
-      <div id="wk_${yg.id}" style="margin-top:14px;"></div>
-    </div>`);
-    const box = panel.querySelector(`#yg_${yg.id}`);
-    STATE.sports.forEach(sp=>{
-      const on = chosen.includes(sp.id);
-      box.appendChild(el(`<button type="button" class="chip ${on?'on':''}" onclick="toggleYgSport('${yg.id}','${sp.id}',this)">${esc(sp.name)}</button>`));
-    });
-    const wkBox = panel.querySelector(`#wk_${yg.id}`);
-    if(links.length){
-      const tbl = el(`<table><thead><tr><th>Sport</th><th style="width:170px;">Weeks (1–${termWeeks||1})</th><th style="width:200px;">Start the term with this</th></tr></thead><tbody></tbody></table>`);
-      const tbody = tbl.querySelector('tbody');
-      links.forEach(l=>{
-        const sp = byId(STATE.sports, l.sport_id);
-        tbody.appendChild(el(`<tr>
-          <td>${sp?esc(sp.name):'?'}</td>
-          <td><input type="number" min="1" max="${termWeeks||1}" value="${l.weeks||4}" style="width:90px;"
-              onchange="setSportWeeks('${l.id}', this.value, this, ${termWeeks||1})"></td>
-          <td><input type="checkbox" ${l.start_first?'checked':''}
-              onchange="setSportStartFirst('${yg.id}','${l.id}', this.checked)"></td>
-        </tr>`));
-      });
-      wkBox.appendChild(tbl);
-      wkBox.appendChild(el(`<button class="btn secondary small" style="margin-top:10px;" onclick="autoSplitWeeks('${yg.id}')">Split ${termWeeks} weeks evenly across these ${links.length} sport${links.length===1?'':'s'}</button>`));
-
-      const remaining = termWeeks - totalWeeks;
-      let status;
-      if(remaining === 0){
-        status = `<span class="tag green">fills the term exactly</span>`;
-      } else if(remaining > 0){
-        status = `<span class="tag clay">${remaining} week${remaining===1?'':'s'} unallocated — the sequence will repeat to fill them</span>`;
-      } else {
-        status = `<span class="tag clay">${-remaining} week${remaining===-1?'':'s'} over — the term will end before the last sport finishes</span>`;
-      }
-      const starter = links.find(l=>l.start_first);
-      const starterName = starter ? (byId(STATE.sports, starter.sport_id)?.name || '?') : null;
-
-      // capacity check: during a starter block every group does that sport at
-      // the same time, so it needs at least as many facilities as there are
-      // classes sharing any one time slot
-      let capacityWarning = '';
-      if(starter){
-        const facCount = STATE.sportFacilities.filter(l=>l.sport_id===starter.sport_id).length;
-        const clsInYg = STATE.classes.filter(c=>c.year_group_id===yg.id);
-        const slotCounts = {};
-        clsInYg.forEach(c=>{
-          STATE.sessions.filter(s=>s.class_id===c.id).forEach(s=>{
-            const k = s.day_of_week+'|'+s.start_time+'|'+s.end_time;
-            slotCounts[k] = (slotCounts[k]||0)+1;
-          });
-        });
-        const peak = Object.values(slotCounts).reduce((a,b)=>Math.max(a,b), 0);
-        if(peak > facCount){
-          capacityWarning = `<br><span class="tag clay">Capacity problem: up to ${peak} group${peak===1?'':'s'} of this year group share a time slot, but ${esc(starterName)} has only ${facCount} facilit${facCount===1?'y':'ies'} — ${peak-facCount} group${(peak-facCount)===1?'':'s'} will show as a conflict during the starting block. Link more facilities to ${esc(starterName)} on page 02, or shorten/remove the starting block.</span>`;
-        }
-      }
-
-      wkBox.appendChild(el(`<p class="hint">Allocated <b>${totalWeeks}</b> of <b>${termWeeks}</b> teaching weeks. ${status}<br>
-        ${starterName
-          ? `<b>${esc(starterName)}</b> is set to start the term: every group does it together for its ${starter.weeks||4} week${(starter.weeks||4)===1?'':'s'}, then the remaining sports rotate with groups offset so they're on different sports at the same moment. During the starting block the sport is fixed — groups without a free facility are flagged as conflicts rather than moved to another sport.${capacityWarning}`
-          : `Each sport runs as a block for its number of weeks, then the year group moves to the next. Groups sharing a time slot are offset so they're on different sports at the same moment, which keeps facilities free.`}
-        </p>`));
-    } else {
-      wkBox.appendChild(el(`<p class="hint">Pick one or more sports above to set how many weeks each one runs. This term has ${termWeeks} teaching week${termWeeks===1?'':'s'} to fill.</p>`));
-    }
-    m.appendChild(panel);
+// "Football 4w, Basketball" -> [{name:'Football', weeks:4}, {name:'Basketball', weeks:null}]
+function parseSportList(text){
+  return String(text||'').split(/[,;\n]+/).map(t=>t.trim()).filter(Boolean).map(t=>{
+    const m = t.match(/^(.*\S)\s+(\d{1,2})\s*(?:w|wk|wks|week|weeks)$/i);
+    return m ? {name: m[1], weeks: +m[2]} : {name: t, weeks: null};
   });
 }
-async function setSportWeeks(linkId, value, input, maxWeeks){
-  const cap = Math.max(1, maxWeeks || 60);
-  let weeks = parseInt(value,10);
-  if(isNaN(weeks) || weeks<1) weeks = 1;
-  if(weeks>cap) weeks = cap;
-  input.value = weeks;
-  if(!await dbWrite(sb.from('year_group_sports').update({weeks}).eq('id', linkId), 'set sport weeks')) return;
-  await loadAll();
-  render();
+const lessonLinks = (ygId, pid, n)=>STATE.ygSports.filter(l=>l.year_group_id===ygId && l.period_id===pid && (l.lesson||1)===n);
+const lessonText = (ygId, pid, n)=>lessonLinks(ygId, pid, n).map(l=>`${(byId(STATE.sports, l.sport_id)||{}).name||'?'} ${l.weeks||4}w`).join(', ');
+
+async function findOrAdd(table, name){
+  const list = table==='sports' ? STATE.sports : STATE.facilities;
+  const found = list.find(x=>sameName(x.name, name));
+  if(found) return found;
+  const {data, error} = await sb.from(table).insert({school_id: STATE.currentSchoolId, name}).select().single();
+  if(error){ alert(`Could not add "${name}": ${error.message}`); return null; }
+  list.push(data);
+  return data;
 }
 
-async function setSportStartFirst(ygId, linkId, checked){
-  const pid = STATE._setupPeriodId;
-  showLoading(checked ? 'Setting starting sport…' : 'Clearing starting sport…');
-  // only one sport can start the term for a given year group + term
-  if(checked){
-    const others = STATE.ygSports.filter(l=>l.year_group_id===ygId && l.period_id===pid && l.id!==linkId && l.start_first);
-    for(const o of others){
-      if(!await dbWrite(sb.from('year_group_sports').update({start_first:false}).eq('id', o.id), 'clear previous starting sport')){ hideLoading(); return; }
+// one lesson's sports become exactly this list; weeks not given share what is left of the term
+async function saveLessonSports(ygId, pid, n, text){
+  const items = parseSportList(text);
+  const open = items.filter(i=>!i.weeks);
+  const left = Math.max(open.length, (weeksInPeriod(byId(STATE.periods, pid)) || 1) - items.reduce((s,i)=>s+(i.weeks||0), 0));
+  open.forEach((i,k)=>{ i.weeks = Math.floor(left/open.length) + (k < left%open.length ? 1 : 0); }); // earlier sports take the spare weeks
+  const rows = [];
+  for(const i of items){
+    const sp = await findOrAdd('sports', i.name);
+    if(!sp) return false;
+    rows.push({school_id: STATE.currentSchoolId, year_group_id: ygId, period_id: pid, lesson: n, sport_id: sp.id, weeks: i.weeks});
+  }
+  const old = lessonLinks(ygId, pid, n).map(l=>l.id);
+  if(old.length && !await dbWrite(sb.from('year_group_sports').delete().in('id', old), 'replace sports')) return false;
+  STATE.ygSports = STATE.ygSports.filter(l=>!old.includes(l.id));
+  if(rows.length){
+    const {data, error} = await sb.from('year_group_sports').insert(rows).select();
+    if(error){ alert('Could not save sports: '+error.message); return false; }
+    STATE.ygSports.push(...data);
+  }
+  STATE._progDirty = true;
+  return true;
+}
+
+// a sport's areas become exactly this list, in this order (the first free one is used); an empty list leaves them as they are
+async function saveSportAreas(sportName, names){
+  const sp = await findOrAdd('sports', sportName);
+  if(!sp) return false;
+  if(!names.length) return true;
+  const facIds = [];
+  for(const n of names){ const f = await findOrAdd('facilities', n); if(!f) return false; facIds.push(f.id); }
+  const old = STATE.sportFacilities.filter(l=>l.sport_id===sp.id).map(l=>l.id);
+  if(old.length && !await dbWrite(sb.from('sport_facilities').delete().in('id', old), 'replace areas')) return false;
+  if(!await dbWrite(sb.from('sport_facilities').insert(facIds.map(facility_id=>({school_id: STATE.currentSchoolId, sport_id: sp.id, facility_id}))), 'save areas')) return false;
+  STATE._progDirty = true;
+  return true;
+}
+
+async function editLessonSports(ygId, n, input){
+  showLoading('Saving…');
+  try{ await saveLessonSports(ygId, STATE._setupPeriodId, n, input.value); await loadAll(); }
+  finally{ hideLoading(); }
+  render();
+}
+function switchSetupPeriod(pid){ STATE._setupPeriodId = pid; render(); }
+
+const PROG_HEAD = [/^year/i, /^term/i, /^lesson\s*1/i, /^lesson\s*2/i];
+const AREA_HEAD = [/^sport/i, /^(area|location|place|space|facilit)/i];
+async function importProgrammeSheet(input){
+  const file = input.files[0];
+  input.value = '';
+  if(!file) return;
+  let wb;
+  try{ wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), {type:'array', cellText:true}); }
+  catch(err){ alert('Could not read that file: '+err.message); return; }
+  const txt = v=>String(v??'').trim();
+  const prog = [], areas = [];
+  wb.SheetNames.forEach(name=>{
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], {header:1, raw:false, defval:''});
+    // each table is found by its header row, whichever tab it is on
+    const headerRow = tests=>rows.findIndex(r=>tests.every(t=>r.some(c=>t.test(txt(c)))));
+    const cols = (h, tests)=>tests.map(t=>rows[h].findIndex(c=>t.test(txt(c))));
+    let h = headerRow(PROG_HEAD.slice(0,3));
+    if(h>=0){
+      const [cy, ct, c1, c2] = cols(h, PROG_HEAD);
+      rows.slice(h+1).forEach(r=>{ if(txt(r[cy]) && txt(r[ct])) prog.push({year: txt(r[cy]), term: txt(r[ct]), l1: txt(r[c1]), l2: c2>=0 ? txt(r[c2]) : ''}); });
     }
-  }
-  if(!await dbWrite(sb.from('year_group_sports').update({start_first:checked}).eq('id', linkId), 'set starting sport')){ hideLoading(); return; }
-  await loadAll();
-  render();
-  hideLoading();
+    h = headerRow(AREA_HEAD);
+    if(h>=0){
+      const [cs, ca] = cols(h, AREA_HEAD);
+      rows.slice(h+1).forEach(r=>{ if(txt(r[cs])) areas.push({sport: txt(r[cs]), areas: txt(r[ca]).split(/[,;\n]+/).map(a=>a.trim()).filter(Boolean)}); });
+    }
+  });
+  if(!prog.length && !areas.length){ alert('No programme found in this file. It needs a header row with Year, Term, Lesson 1 (and Lesson 2), and/or one with Sport and Areas. "Download the sheet to fill in" gives you one ready to fill.'); return; }
+
+  const ygFor = y=>{ const n = (y.match(/\d{1,2}/)||[])[0];
+    return STATE.yearGroups.find(g=>sameName(g.name, y)) || (n && STATE.yearGroups.find(g=>g.name.replace(/[^0-9]/g,'')===n)); };
+  const rows = prog.map(r=>({...r, yg: ygFor(r.year), p: STATE.periods.find(p=>sameName(p.name, r.term))}));
+  const ok = rows.filter(r=>r.yg && r.p);
+  const skipped = [...new Set(rows.filter(r=>!r.yg || !r.p).map(r=>!r.yg ? r.year : r.term))];
+  if(ok.some(r=>STATE.ygSports.some(l=>l.year_group_id===r.yg.id && l.period_id===r.p.id))
+     && !confirm('This replaces the sports already set for the year groups and terms in this sheet. Continue?')) return;
+  showLoading('Reading the programme…');
+  try{
+    for(const a of areas) if(!await saveSportAreas(a.sport, a.areas)) return;
+    for(const r of ok){
+      if(!await saveLessonSports(r.yg.id, r.p.id, 1, r.l1)) return;
+      if(!await saveLessonSports(r.yg.id, r.p.id, 2, r.l2)) return; // empty Lesson 2 = same as Lesson 1
+    }
+    await loadAll();
+  }finally{ hideLoading(); }
+  await buildProgramme();
+  alert(`Programme read: ${ok.length} year group / term row${ok.length===1?'':'s'}, ${areas.length} sport${areas.length===1?'':'s'} with areas. The programme is built.`
+    + (skipped.length ? `\n\nNot found in the planner, so skipped: ${skipped.join(', ')}. Year groups come from your timetable, terms from Terms & holidays.` : ''));
 }
 
-async function autoSplitWeeks(ygId){
-  const pid = STATE._setupPeriodId;
-  const period = byId(STATE.periods, pid);
-  const termWeeks = weeksInPeriod(period);
-  const links = STATE.ygSports.filter(l=>l.year_group_id===ygId && l.period_id===pid);
-  if(links.length===0 || termWeeks<1) return;
-  // spread the term's weeks as evenly as possible; earlier sports absorb the remainder
-  const base = Math.floor(termWeeks / links.length);
-  let remainder = termWeeks % links.length;
-  showLoading('Splitting weeks evenly…');
-  for(const l of links){
-    let w = base + (remainder>0 ? 1 : 0);
-    if(remainder>0) remainder--;
-    if(w<1) w = 1;
-    if(!await dbWrite(sb.from('year_group_sports').update({weeks:w}).eq('id', l.id), 'auto-split weeks')){ hideLoading(); return; }
-  }
-  await loadAll();
-  render();
-  hideLoading();
+function downloadProgrammeTemplate(){
+  const terms = naturalSortBy(STATE.periods, 'start_date');
+  if(!STATE.yearGroups.length || !terms.length){ alert('Bring your timetable and add your terms first, so the sheet lists your year groups and terms.'); return; }
+  const prog = [['One row per year group and term. Several sports in a box run one after the other; "4w" = 4 weeks, otherwise the weeks are shared evenly. Empty Lesson 2 = same as Lesson 1.'], [],
+    ['Year', 'Term', 'Lesson 1', 'Lesson 2'],
+    ...STATE.yearGroups.flatMap(yg=>terms.map(p=>[yg.name, p.name, lessonText(yg.id, p.id, 1), lessonText(yg.id, p.id, 2)]))];
+  const areas = [['Each sport and the areas it can use, separated by commas. Groups on at the same time are spread across them.'], [],
+    ['Sport', 'Areas'],
+    ...STATE.sports.map(sp=>[sp.name, STATE.sportFacilities.filter(l=>l.sport_id===sp.id).map(l=>(byId(STATE.facilities, l.facility_id)||{}).name).filter(Boolean).join(', ')])];
+  const sheet = (rows, widths)=>{ const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = widths.map(wch=>({wch})); return ws; };
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, sheet(prog, [12, 10, 45, 45]), 'Programme');
+  XLSX.utils.book_append_sheet(wb, sheet(areas, [22, 50]), 'Areas');
+  XLSX.writeFile(wb, `${(STATE.school.name||'school').replace(/[^a-zA-Z0-9]+/g,'-')}-PE-programme.xlsx`);
 }
-async function switchSetupPeriod(pid){
-  STATE._setupPeriodId = pid;
-  render();
-}
-async function toggleYgSport(ygId, sportId, btn){
-  const pid = STATE._setupPeriodId;
-  const existing = STATE.ygSports.find(l=>l.year_group_id===ygId && l.sport_id===sportId && l.period_id===pid);
-  if(existing){
-    if(!await dbWrite(sb.from('year_group_sports').delete().eq('id', existing.id), 'unlink sport')) return;
-  } else {
-    if(!await dbWrite(sb.from('year_group_sports').insert({school_id: STATE.currentSchoolId, year_group_id: ygId, sport_id: sportId, period_id: pid}), 'link sport to year group')) return;
+
+function renderProgrammeSetup(){
+  const m = document.getElementById('main');
+  m.appendChild(el(head('Step 3','Programme','The sports each year group does, term by term and lesson by lesson. Bring your programme sheet or type the sports below, then build. Groups that have PE at the same time are spread across each sport\'s areas.')));
+  if(!STATE.yearGroups.length || !STATE.periods.length){
+    m.appendChild(el(`<div class="empty">First bring your timetable (Timetable) and add your terms (Terms &amp; holidays).</div>`));
+    return;
   }
-  await loadAll();
-  btn.classList.toggle('on');
+  m.appendChild(el(`<div class="panel"><h3>Bring your programme sheet</h3>
+    <div class="row" style="align-items:center;"><input type="file" accept=".xlsx,.xls,.csv" onchange="importProgrammeSheet(this)">
+      <button class="btn secondary small" onclick="downloadProgrammeTemplate()">Download the sheet to fill in</button></div>
+    <p class="hint" style="margin-top:10px;">Tab <b>Programme</b>: Year, Term, Lesson 1, Lesson 2, one row per year group and term. Several sports in a box run one after the other; "Football 4w" gives Football 4 weeks, otherwise the term's weeks are shared evenly. Leave Lesson 2 empty when it does the same as Lesson 1.<br>
+    Tab <b>Areas</b>: Sport, Areas, e.g. "Football | Field 1, Field 2".</p></div>`));
+
+  const terms = naturalSortBy(STATE.periods, 'start_date');
+  if(!byId(STATE.periods, STATE._setupPeriodId)) STATE._setupPeriodId = terms[0].id;
+  const pid = STATE._setupPeriodId;
+  const legacy = STATE.ygSports.filter(l=>!l.period_id).length;
+  const panel = el(`<div class="panel"><h3>Sports by year group</h3>
+    <div class="field" style="max-width:380px;"><label>Term</label><select onchange="switchSetupPeriod(this.value)">
+      ${terms.map(p=>`<option value="${p.id}" ${p.id===pid?'selected':''}>${esc(p.name)} (${p.start_date} → ${p.end_date})</option>`).join('')}</select></div>
+    <p class="hint">${weeksInPeriod(byId(STATE.periods, pid))} teaching weeks this term. Lesson 1 is each class's first PE lesson of the week, Lesson 2 its second.${legacy ? ` ${legacy} older choice${legacy===1?'':'s'} without a term still apply to terms left empty here.` : ''}</p>
+    <table><thead><tr><th style="width:120px;">Year group</th><th>Lesson 1</th><th>Lesson 2 <span class="hint">(empty = as Lesson 1)</span></th></tr></thead><tbody></tbody></table></div>`);
+  const tbody = panel.querySelector('tbody');
+  STATE.yearGroups.forEach(yg=>{
+    const box = n=>`<input type="text" style="width:100%;" value="${esc(lessonText(yg.id, pid, n))}" ${n===1?'placeholder="e.g. Football, Basketball"':''} onchange="editLessonSports('${yg.id}', ${n}, this)">`;
+    tbody.appendChild(el(`<tr><td><b>${esc(yg.name)}</b></td><td>${box(1)}</td><td>${box(2)}</td></tr>`));
+  });
+  m.appendChild(panel);
+
+  const used = new Set(STATE.ygSports.map(l=>l.sport_id));
+  const noArea = STATE.sports.filter(sp=>used.has(sp.id) && !STATE.sportFacilities.some(l=>l.sport_id===sp.id));
+  if(noArea.length) m.appendChild(el(`<div class="conflict-box"><b>No area yet for: ${esc(noArea.map(s=>s.name).join(', '))}</b>Add them in the Areas tab of your sheet, or on the Sports &amp; areas tab above. Lessons with these sports can't be placed until then.</div>`));
+
+  const planned = STATE.entries.filter(e=>e.status!=='manual').length;
+  const clashes = STATE.entries.filter(e=>e.status==='conflict').length;
+  m.appendChild(el(`<div class="panel"><h3>Build the programme</h3>
+    <p class="hint">${planned ? `${planned} lessons planned across your terms${clashes ? `, <b>${clashes} with no free area</b> (pick one in the Calendar)` : ''}.` : 'Not built yet.'} Rebuilding keeps swimming and anything you set by hand.</p>
+    <button class="btn ${STATE._progDirty || !planned ? '' : 'secondary'}" onclick="buildProgramme()">Build the programme for every term</button>
+    ${STATE._progDirty ? '<span class="tag clay">changed since the last build</span>' : ''}
+    ${planned ? `<button class="btn secondary" onclick="goPage('calendar')">Open the calendar →</button>` : ''}</div>`));
 }
 
 /* ---------------------------------------------------------
@@ -2245,9 +2243,9 @@ function planSwimming(classes, sessionsOf, taken, {cap, yearOf, termsBefore={}, 
 
 function renderSwimming(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('05b · Pool','Swimming',`Pick the weekly session each primary class swims in, term by term. The pool takes one class per period, with ${SWIM_POOL_CAP} periods a week for primary; once those run out, classes may share a period up to ${SWIM_MAX_PUPILS} pupils. Years ${SECONDARY_SWIM_YEARS[0]}–${SECONDARY_SWIM_YEARS[1]} get the pool periods primary leaves. The generator then gives every other session a PE space.`)));
+  m.appendChild(el(head('Step 4','Swimming',`Pick the weekly session each primary class swims in, term by term. The pool takes one class per period, with ${SWIM_POOL_CAP} periods a week for primary; once those run out, classes may share a period up to ${SWIM_MAX_PUPILS} pupils. Years ${SECONDARY_SWIM_YEARS[0]}–${SECONDARY_SWIM_YEARS[1]} get the pool periods primary leaves. The generator then gives every other session a PE space.`)));
   if(STATE.periods.length===0){
-    m.appendChild(el(`<div class="empty">Add your terms first (page 04) — swimming is planned term by term.</div>`));
+    m.appendChild(el(`<div class="empty">Add your terms first (Terms &amp; holidays) — swimming is planned term by term.</div>`));
     return;
   }
   const sw = swimSport(), pool = poolFacility();
@@ -2286,8 +2284,8 @@ function renderSwimming(){
 
   if(STATE._swimDirty===pid){
     m.appendChild(el(`<div class="conflict-box" style="border-color:var(--gold);background:#fdf1de;color:var(--gold);">
-      <b>Swimming changed for ${esc(period.name)}</b>Run the generator for this term again so the other sessions get their PE spaces around the pool.
-      <div style="margin-top:8px;"><button class="btn small" onclick="goPage('generator')">Open generator →</button></div></div>`));
+      <b>Swimming changed for ${esc(period.name)}</b>Build the programme again so the other lessons get their areas around the pool.
+      <div style="margin-top:8px;"><button class="btn small" onclick="buildProgramme()">Build the programme →</button></div></div>`));
   }
   if(used > SWIM_POOL_CAP){
     m.appendChild(el(`<div class="conflict-box"><b>${used-SWIM_POOL_CAP} pool period${used-SWIM_POOL_CAP===1?'':'s'} over the limit</b>Only ${SWIM_POOL_CAP} pool periods a week are available for primary and Years ${SECONDARY_SWIM_YEARS[0]}–${SECONDARY_SWIM_YEARS[1]} together. Set some classes to "no swimming" this term.</div>`));
@@ -2468,8 +2466,8 @@ function renderSecondaryPool(m, period, picks){
     .filter(l=>l.period_id===period.id && /swim/i.test((byId(STATE.sports, l.sport_id)||{}).name||''))
     .map(l=>(byId(STATE.yearGroups, l.year_group_id)||{}).name).filter(Boolean))];
   if(ygSwim.length){
-    m.appendChild(el(`<div class="conflict-box"><b>Programme setup also gives Swimming to ${esc(ygSwim.join(', '))} this term</b>Secondary swimming is planned on this page now. Remove Swimming from those year groups on page 05 so the pool isn't booked twice.
-      <div style="margin-top:8px;"><button class="btn small" onclick="goPage('programme-setup')">Open Programme setup →</button></div></div>`));
+    m.appendChild(el(`<div class="conflict-box"><b>The Programme also gives Swimming to ${esc(ygSwim.join(', '))} this term</b>Secondary swimming is planned on this page now. Remove Swimming from those year groups on the Programme page so the pool isn't booked twice.
+      <div style="margin-top:8px;"><button class="btn small" onclick="goPage('programme-setup')">Open Programme →</button></div></div>`));
   }
 
   const panel = el(`<div class="panel"><h3>Secondary (${years}) — ${esc(period.name)}</h3>
@@ -2520,43 +2518,18 @@ async function createSwimBasics(){
 }
 
 /* ---------------------------------------------------------
-   GENERATOR
+   BUILD THE PROGRAMME, every term at once, from the sports per
+   year group / term / weekly lesson and each sport's areas
    --------------------------------------------------------- */
-function renderGenerator(){
-  const m = document.getElementById('main');
-  m.appendChild(el(head('06 · Engine','Programme generator','Builds a feasible programme from your classes, timetable, sports, facilities and dates. Two classes are never assigned the same facility at the same time.')));
-
-  const perOptions = STATE.periods.map(p=>`<option value="${p.id}" ${p.id===STATE._swimDirty?'selected':''}>${esc(p.name)} (${p.start_date} → ${p.end_date})</option>`).join('');
-  const panel = el(`<div class="panel"><h3>Run generator</h3>
-    <div class="row">
-      <div class="field"><label>Term / period</label><select id="genPeriod" onchange="updateGenSportPreview()">${perOptions || '<option value="">Add a period first</option>'}</select></div>
-      <button class="btn" style="align-self:flex-end;" ${STATE.periods.length?'':'disabled'} onclick="runGenerator()">Generate programme</button>
-      <button class="btn secondary" style="align-self:flex-end;" onclick="clearGenerated()">Clear generated (keep manual)</button>
-    </div>
-    <div id="genSportPreview" style="margin-top:12px;"></div>
-    <p class="hint">Sports come from Programme setup (page 05) for the term selected above. Existing entries marked "manual" — including swimming from page 05b — are preserved and never overwritten by regeneration. Older classes pick their space first, so when two classes want MPH 1 or MPH 2 at the same time, the older one gets it.</p>
-  </div>`);
-  m.appendChild(panel);
-  updateGenSportPreview();
-
-  const conflicts = STATE.entries.filter(e=>e.status==='conflict');
-  if(conflicts.length){
-    const box = el(`<div class="conflict-box"><b>${conflicts.length} conflict${conflicts.length>1?'s':''} found</b>No available facility could be assigned for these — resolve them below or in the Calendar page.</div>`);
-    m.appendChild(box);
-    const tbl = el(`<div class="panel"><table><thead><tr><th>Date</th><th>Class</th><th>Sport</th><th></th></tr></thead><tbody></tbody></table></div>`);
-    const tbody = tbl.querySelector('tbody');
-    conflicts.forEach(c=>{
-      const cls = byId(STATE.classes, c.class_id);
-      const sp = byId(STATE.sports, c.sport_id);
-      tbody.appendChild(el(`<tr><td class="mono">${c.date}</td><td>${cls?esc(cls.name):'?'}</td><td>${sp?esc(sp.name):'—'}</td>
-        <td><button class="btn small danger" onclick="deleteRow('programme_entries','${c.id}')">Remove</button></td></tr>`));
-    });
-    m.appendChild(tbl);
-  }
-
-  const summaryPanel = el(`<div class="panel"><h3>Generated entries</h3><p class="hint">${STATE.entries.length} total entries stored. View and edit them on the Calendar / Grid page.</p>
-    <button class="btn secondary" onclick="goPage('calendar')">Open calendar →</button></div>`);
-  m.appendChild(summaryPanel);
+async function buildProgramme(){
+  if(!STATE.periods.length){ alert('Add your terms first (Terms & holidays).'); return; }
+  showLoading('Building the programme for every term…');
+  try{
+    for(const p of STATE.periods){ if(!await generateTerm(p.id)) break; }
+    STATE._progDirty = false; STATE._swimDirty = null;
+    await loadAll();
+  }finally{ hideLoading(); }
+  render();
 }
 
 function dateRange(start,end){
@@ -2565,41 +2538,8 @@ function dateRange(start,end){
   return out;
 }
 
-function updateGenSportPreview(){
-  const box = document.getElementById('genSportPreview');
-  if(!box) return;
-  const sel = document.getElementById('genPeriod');
-  const pid = sel ? sel.value : '';
-  box.innerHTML = '';
-  if(!pid) return;
-  const rows = [];
-  STATE.yearGroups.forEach(yg=>{
-    let links = STATE.ygSports.filter(l=>l.year_group_id===yg.id && l.period_id===pid);
-    let fallback = false;
-    if(links.length===0){
-      links = STATE.ygSports.filter(l=>l.year_group_id===yg.id && !l.period_id);
-      fallback = links.length>0;
-    }
-    const names = links.map(l=>byId(STATE.sports, l.sport_id)?.name).filter(Boolean);
-    rows.push({name: yg.name, names, fallback});
-  });
-  if(rows.length===0) return;
-  const tbl = el(`<table><thead><tr><th>Year group</th><th>Sports this term</th></tr></thead><tbody></tbody></table>`);
-  const tbody = tbl.querySelector('tbody');
-  rows.forEach(r=>{
-    const cell = r.names.length
-      ? esc(r.names.join(', ')) + (r.fallback ? ' <span class="tag clay">not set for this term — using older selection</span>' : '')
-      : '<span class="hint">none selected — this year group will be skipped</span>';
-    tbody.appendChild(el(`<tr><td><b>${esc(r.name)}</b></td><td>${cell}</td></tr>`));
-  });
-  box.appendChild(tbl);
-}
-
-async function runGenerator(){
-  const periodId = document.getElementById('genPeriod').value;
-  if(!periodId){ alert('Choose a period first.'); return; }
-  showLoading('Generating the programme — this can take a little while for a full period…');
-  try{
+// one term; returns true once it is saved
+async function generateTerm(periodId){
   const period = byId(STATE.periods, periodId);
   const allDates = dateRange(period.start_date, period.end_date);
   const unavailableDates = new Set(
@@ -2644,13 +2584,22 @@ async function runGenerator(){
   // rotation so they're on different sports at the same moment — which is
   // what keeps facilities free (e.g. two groups on Football's two fields
   // while two others are on Athletics' two tracks).
-  function sportLinksFor(ygId){
+  function sportLinksFor(ygId, lesson){
     let links = STATE.ygSports.filter(l=>l.year_group_id===ygId && l.period_id===periodId);
     if(links.length===0){
       links = STATE.ygSports.filter(l=>l.year_group_id===ygId && !l.period_id);
     }
-    return links;
+    if(!lesson) return links;
+    // this weekly lesson's sports; a lesson the programme leaves empty does Lesson 1's
+    const of = n=>links.filter(l=>(l.lesson||1)===n);
+    return of(lesson).length ? of(lesson) : of(1).length ? of(1) : links;
   }
+
+  // 1 = a class's first PE lesson of the week (Monday first, then by time), 2 = its second…
+  const lessonNo = {};
+  STATE.classes.forEach(c=>STATE.sessions.filter(s=>s.class_id===c.id)
+    .sort((a,b)=>a.day_of_week-b.day_of_week || a.start_time.localeCompare(b.start_time))
+    .forEach((s,i)=>{ lessonNo[s.id] = i+1; }));
 
   // stable offset per class, so sibling/simultaneous groups differ
   const classOffset = {};
@@ -2666,7 +2615,7 @@ async function runGenerator(){
   }
 
   function pickSportForSlot(ygId, date, sess, cls){
-    const links = sportLinksFor(ygId);
+    const links = sportLinksFor(ygId, lessonNo[sess.id]);
     if(links.length===0) return null;
 
     // A sport flagged "start the term with this" runs first for EVERY group,
@@ -2712,7 +2661,8 @@ async function runGenerator(){
     const inStarterBlock = starter && wi < starterWeeks;
     if(inStarterBlock) return scheduled;
 
-    const allIds = links.map(l=>l.sport_id);
+    // this lesson's other sports first, then the rest of the year group's sports this term
+    const allIds = [...links, ...sportLinksFor(ygId)].map(l=>l.sport_id);
     const tryOrder = [scheduled, ...allIds.filter(id=>id!==scheduled)];
     for(const sportId of tryOrder){
       const facOptions = STATE.sportFacilities.filter(l=>l.sport_id===sportId).map(l=>l.facility_id);
@@ -2765,29 +2715,7 @@ async function runGenerator(){
       if(!await dbWrite(sb.from('programme_entries').insert(newEntries.slice(i,i+500)), 'save generated entries')) return;
     }
   }
-  if(STATE._swimDirty===periodId) STATE._swimDirty = null;
-  await loadAll();
-  hideLoading();
-  goPage('calendar');
-  }finally{
-    hideLoading();
-  }
-}
-
-async function clearGenerated(){
-  if(!confirm(`Remove ALL generated and conflict entries for this school? Manual changes are kept.`)) return;
-  showLoading('Clearing generated entries…');
-  // Delete by filter rather than by ID list — the app only ever holds the
-  // first page of rows in memory, so an ID-based delete would silently miss
-  // anything beyond that. This removes every matching row in one request.
-  if(!await dbWrite(
-    sb.from('programme_entries').delete()
-      .eq('school_id', STATE.currentSchoolId)
-      .in('status', ['generated','conflict']),
-    'clear generated entries'
-  )){ hideLoading(); return; }
-  await loadAll(); render();
-  hideLoading();
+  return true;
 }
 
 /* ---------------------------------------------------------
@@ -2852,7 +2780,7 @@ async function assignRescueFacility(entryId, facilityId){
 
 function renderCalendar(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('07 · View','Calendar / grid','Every generated and manual allocation, grouped by week — same layout as your weekly timetable, with the facility added to each session. Click a session to edit it.')));
+  m.appendChild(el(head('Calendar &amp; print','Calendar','Every generated and manual allocation, grouped by week — same layout as your weekly timetable, with the facility added to each session. Click a session to edit it.')));
 
   const perOptions = `<option value="">All periods</option>` + STATE.periods.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
   const clsOptions = `<option value="">All classes</option>` + STATE.classes.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
@@ -2869,7 +2797,7 @@ function renderCalendar(){
   const legend = el(`<div class="legend">
     <span><i style="background:var(--court-dim)"></i>Generated</span>
     <span><i style="background:#fdf1de"></i>Manually set / rescued</span>
-    <span><i style="background:#dbe8f7"></i>Swimming (set on page 05b)</span>
+    <span><i style="background:#dbe8f7"></i>Swimming (set on the Swimming page)</span>
     <span><i style="background:var(--danger-dim)"></i>Conflict — pick a free space in the cell</span>
   </div>`);
   m.appendChild(legend);
@@ -2900,7 +2828,7 @@ function renderCalendar(){
   }
 
   if(entries.length===0){
-    m.appendChild(el(`<div class="empty">No entries yet. Run the generator (page 06) or check your filters.</div>`));
+    m.appendChild(el(`<div class="empty">No entries yet. Build the programme (Programme page) or check your filters.</div>`));
     return;
   }
 
@@ -3216,7 +3144,7 @@ function renderCover(){
    --------------------------------------------------------- */
 function renderExport(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('08 · Output','Export / print','Print any view, or download the programme as a spreadsheet.')));
+  m.appendChild(el(head('Calendar &amp; print','Print &amp; export','Print any view, or download the programme as a spreadsheet.')));
 
   const teacherNames = [...new Set(STATE.sessions.map(s=>s.teacher && s.teacher.trim()).filter(Boolean))].sort((a,b)=>naturalCollator.compare(a,b));
   const teacherOptions = `<option value="">All teachers</option>` + teacherNames.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('');
@@ -3458,7 +3386,7 @@ function exportWorkbook(){
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(facRows), 'Facilities');
 
   // 5. terms, their programme setup and unavailable dates
-  const perRows = [['Term','Start','End','Year group','Sport','Weeks','Starts the term']];
+  const perRows = [['Term','Start','End','Year group','Lesson','Sport','Weeks']];
   STATE.periods.forEach(p=>{
     const links = STATE.ygSports.filter(l=>l.period_id===p.id);
     if(links.length===0){ perRows.push([p.name, p.start_date, p.end_date, '', '', '', '']); return; }
@@ -3466,9 +3394,9 @@ function exportWorkbook(){
       perRows.push([
         p.name, p.start_date, p.end_date,
         byId(STATE.yearGroups, l.year_group_id)?.name || '',
+        l.lesson || 'all',
         byId(STATE.sports, l.sport_id)?.name || '',
-        l.weeks || 4,
-        l.start_first ? 'yes' : ''
+        l.weeks || 4
       ]);
     });
   });
@@ -3605,7 +3533,7 @@ function exportCSV(){
    --------------------------------------------------------- */
 function renderSettings(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('09 · Settings','Settings',"Manage the current school's name, switch between schools, and back up your data.")));
+  m.appendChild(el(head('Settings','Settings',"Manage the current school's name, switch between schools, and back up your data.")));
 
   if(!STATE.currentSchoolId || !STATE.school){
     m.appendChild(el(`<div class="panel"><h3>No school selected yet</h3>
@@ -3735,33 +3663,33 @@ async function addSchoolFromSettings(){
 const TUTORIAL_SLIDES = [
   {img:'02-create-school', title:'Create your school',
    text:'Everything you set up belongs to a school. Give yours a name to get started. You can keep several schools, and you can switch between them from the menu on the left.'},
-  {img:'03-dashboard', where:'Dashboard', page:'dashboard', title:'Follow the setup checklist',
+  {img:'03-dashboard', where:'Home', page:'dashboard', title:'Follow the setup checklist',
    text:'The dashboard shows what you\'ve set up so far and which steps are left. Each <b>Open →</b> button takes you to the right page, so come back here any time to see what\'s left.'},
-  {img:'04-import-upload', where:'Import from Excel', page:'import', title:'Import your PE timetable',
+  {img:'04-import-upload', where:'Timetable', page:'import', title:'Import your PE timetable',
    text:'Upload the staff timetable as an Excel or CSV file: days across the top, times down the side, with the class on the first line of each cell and the teacher(s) on the next line. The <b>splitting rules</b> decide how a cell with several teachers becomes separate classes. For example, "5CH" with two teachers becomes 5C and 5H.'},
-  {img:'05-import-review', where:'Import from Excel', page:'import', title:'Check everything before importing',
+  {img:'05-import-review', where:'Timetable', page:'import', title:'Check everything before importing',
    text:'Choose a year group for each class found in the file, then check every session. You can fix times, class names and teachers, or untick a row to leave it out. Nothing is saved until you click <b>Import these sessions</b>, and you can undo any import later.'},
-  {img:'06-timetable', where:'Classes & timetable', page:'classes', title:'See your weekly timetable',
+  {img:'06-timetable', where:'Timetable', page:'classes', title:'See your weekly timetable',
    text:'Every class and its weekly PE sessions now appear here as one grid. You can also add year groups, classes and sessions by hand, or click a session\'s teacher to change it.'},
-  {img:'07-teacher-workload', where:'Teacher workload', page:'workload', title:'Spot double-booked teachers',
+  {img:'07-teacher-workload', where:'Timetable · By teacher', page:'workload', title:'Spot double-booked teachers',
    text:'The same timetable, sorted by teacher. It shows how many sessions each person teaches per week. If a teacher is booked into two classes at the same time, both sessions are flagged in red so you can fix the timetable.'},
-  {img:'08-facilities', where:'Facilities', page:'facilities', title:'List your facilities',
+  {img:'08-facilities', where:'Programme · All areas', page:'facilities', title:'List your facilities',
    text:'Add every space PE can use, such as fields, halls, the pool, the track or the gym. Add them before your sports so you can link the two in the next step.'},
-  {img:'09-sports', where:'Sports', page:'sports', title:'Add sports and where they\'re played',
+  {img:'09-sports', where:'Programme · Sports & areas', page:'sports', title:'Add sports and where they\'re played',
    text:'For each sport, tick the facilities it can use. The generator only puts a sport in a facility linked to it, so linking two fields to Football lets two groups play at the same time.'},
-  {img:'10-calendar-pdf', where:'Periods & dates', page:'periods', title:'Import your academic calendar',
+  {img:'10-calendar-pdf', where:'Terms & holidays', page:'periods', title:'Import your academic calendar',
    text:'Upload the school\'s calendar as a PDF and the app finds the term start dates and public holidays for you. Term end dates are estimated from the day before the next term starts, so check them before clicking <b>Add the ticked dates</b>.'},
-  {img:'11-terms-days-off', where:'Periods & dates', page:'periods', title:'Set your terms and days off',
+  {img:'11-terms-days-off', where:'Terms & holidays', page:'periods', title:'Set your terms and days off',
    text:'Your terms and unavailable dates are listed here, and you can add more by hand, like sports day or exam weeks. PE is never scheduled on an unavailable date, and a week with no available days doesn\'t count towards the term.'},
-  {img:'12-programme-setup', where:'Programme setup', page:'programme-setup', title:'Choose sports for each term',
-   text:'For each year group, pick the sports it does this term and how many weeks each one lasts. Tick <b>Start the term with this</b> if every group should begin with the same sport. You\'ll get a warning if the weeks don\'t fill the term, or if there aren\'t enough facilities for every group.'},
-  {img:'13-generator', where:'Generator', page:'generator', title:'Generate the programme',
-   text:'Pick a term, check which sports each year group will do, then click <b>Generate programme</b>. Every session gets a sport and a facility, and two classes are never put in the same space at the same time. Anything you changed by hand is kept if you generate again.'},
-  {img:'14-calendar', where:'Calendar / grid', page:'calendar', title:'Read your calendar',
+  {img:'12-programme-setup', where:'Programme', page:'programme-setup', title:'Bring your sport programme',
+   text:'Upload your programme sheet (<b>Download the sheet to fill in</b> gives you one with your year groups and terms), or type the sports in the table: Lesson 1 and Lesson 2 for each year group and term. Several sports in a box run one after the other; "Football 4w" gives Football 4 weeks.'},
+  {img:'13-generator', where:'Programme', page:'programme-setup', title:'Build the programme',
+   text:'Click <b>Build the programme for every term</b>. It also runs by itself after you bring the sheet. Every lesson gets a sport and an area, groups on at the same time are spread across the sport\'s areas, and swimming or anything you changed by hand is kept when you build again.'},
+  {img:'14-calendar', where:'Calendar & print', page:'calendar', title:'Read your calendar',
    text:'The programme is shown week by week, laid out like your timetable, with the sport and facility for every session. Green means generated, amber means changed by hand and red means a conflict. Use the filters to show a single term, class or teacher.'},
-  {img:'15-fix-conflicts', where:'Calendar / grid', page:'calendar', title:'Fix conflicts in one click',
+  {img:'15-fix-conflicts', where:'Calendar & print', page:'calendar', title:'Fix conflicts in one click',
    text:'A red session had no free facility. Pick a free space from the dropdown in the cell to fix it. Spaces normally used for that sport are listed first. Changed your mind? Click <b>Undo this choice</b>.'},
-  {img:'16-export', where:'Export / print', page:'export', title:'Print and share',
+  {img:'16-export', where:'Calendar & print', page:'export', title:'Print and share',
    text:'Print this week\'s schedule, or save it as a PDF, for one teacher or the whole department. It always fits on one A4 page. The Excel workbook contains the full programme and all your settings, so it also works as a backup.'},
 ];
 let tutIndex = 0;
