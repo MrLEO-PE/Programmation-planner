@@ -303,6 +303,13 @@ function removeRows(db, table, rows){
   });
 }
 
+// Saving any of these changes what the programme is built from: the Calendar rebuilds the next time it opens.
+const BUILD_INPUTS = new Set(['year_groups','classes','pe_sessions','sports','facilities','sport_facilities','periods','unavailable_dates','year_group_sports','lesson_sports']);
+const buildKey = ()=>'pe_build_state_'+STATE.currentSchoolId;
+function markBuildNeeded(){ STATE._progDirty = true; try{ localStorage.setItem(buildKey(), 'needed'); }catch(e){} }
+// never built with this version yet counts as needed, so older programmes catch up once
+function buildNeeded(){ try{ return localStorage.getItem(buildKey())!=='built'; }catch(e){ return !!STATE._progDirty; } }
+
 async function runLocal(table, q){
   try{
     const db = await localDb();
@@ -335,6 +342,7 @@ async function runLocal(table, q){
         removeRows(db, table, out);
       }
       await saveLocalDb();
+      if(BUILD_INPUTS.has(table)) markBuildNeeded();
     }
     out = structuredClone(out); // callers get copies, so only a save can change the database
     if(q.one) return out.length===1 ? {data: out[0], error: null} : {data: null, error: {message: 'Expected one row, found '+out.length}};
@@ -636,6 +644,8 @@ function goPage(page){
   }
   currentPage = page;
   document.querySelectorAll('.navbtn').forEach(b=>b.classList.toggle('active', (b.dataset.page||'').split(' ').includes(page)));
+  // the Calendar, print and cover always show the programme as it is now: rebuild first if anything changed
+  if(['calendar','export','cover'].includes(page) && buildNeeded() && STATE.periods.length && STATE.sessions.length){ buildProgramme(); return; }
   render();
 }
 
@@ -2039,6 +2049,15 @@ function classList(cls, scope){
   return [];
 }
 
+const isSwimName = name=>/swim/i.test(name||'');
+// a class's sports other than swimming: what Auto and the lesson menus offer (swimming is booked, see syncSwimming)
+const dryList = (cls, scope)=>classList(cls, scope).filter(l=>!isSwimName(sportName(l.sport_id)));
+// does the Programme have this class swim in this term? true / false, or null when it has no list for the term
+function swimWanted(cls, pid){
+  const list = classList(cls, pid);
+  return list.length ? list.some(l=>isSwimName(sportName(l.sport_id))) : null;
+}
+
 async function findOrAdd(table, name){
   const list = table==='sports' ? STATE.sports : STATE.facilities;
   const found = list.find(x=>sameName(x.name, name));
@@ -2162,7 +2181,7 @@ function planTerm(pid){
     || naturalCollator.compare(clsOf(a).name, clsOf(b).name) || week[a.class_id].indexOf(a)-week[b.class_id].indexOf(b));
   order.forEach(s=>{
     if(plan[s.id] || swim.has(s.id)) return;
-    const c = clsOf(s), list = classList(c, pid);
+    const c = clsOf(s), list = dryList(c, pid);
     if(!list.length) return;
     const mine = week[c.id], start = ((offset[c.id]||0) + mine.indexOf(s) + termIdx*mine.length) % list.length;
     const turn = [...list.slice(start), ...list.slice(0, start)];
@@ -2302,8 +2321,8 @@ function renderProgrammeSetup(){
   const clashes = STATE.entries.filter(e=>e.status==='conflict').length;
   m.appendChild(el(`<div class="panel"><h3>Build the programme</h3>
     <p class="hint">${planned ? `${planned} lessons planned across your terms${clashes ? `, <b>${clashes} with no free area</b> (pick one in the Calendar)` : ''}.` : 'Not built yet.'} Rebuilding keeps swimming and anything you set by hand.</p>
-    <button class="btn ${STATE._progDirty || !planned ? '' : 'secondary'}" onclick="buildProgramme()">Build the programme for every term</button>
-    ${STATE._progDirty ? '<span class="tag clay">changed since the last build</span>' : ''}
+    <button class="btn ${buildNeeded() || !planned ? '' : 'secondary'}" onclick="buildProgramme()">Build the programme for every term</button>
+    ${buildNeeded() ? '<span class="tag clay">changed since the last build: the Calendar rebuilds by itself when you open it</span>' : ''}
     ${planned ? `<button class="btn secondary" onclick="goPage('calendar')">Open the calendar →</button>` : ''}</div>`));
 }
 
@@ -2323,7 +2342,7 @@ function lessonPicksPanel(pid){
     const own = pickRows(s.id, pid), cur = picksFor(s.id, pid);
     const single = own.length===1 ? sportName(own[0].sport_id) : null;
     const auto = plan[s.id] && !plan[s.id].picked ? sportName(plan[s.id].rows[0].sport_id) : '';
-    const names = [...new Set([...classList(c, pid).map(l=>sportName(l.sport_id)), ...(single ? [single] : [])])];
+    const names = [...new Set([...dryList(c, pid).map(l=>sportName(l.sport_id)), ...(single ? [single] : [])])];
     const keep = cur.length && !single ? `<option value="__keep" selected>${esc(pickText(cur))}${own.length ? '' : ' (whole year)'}</option>` : '';
     return `<div style="border:1px solid ${own.length ? 'var(--court)' : 'var(--line)'};border-radius:6px;padding:4px 6px;margin-bottom:4px;">${who}
       <select onchange="pickLessonSport('${s.id}', this)" style="width:100%;margin-top:4px;font-size:12px;padding:3px;">
@@ -2485,7 +2504,7 @@ function planSwimming(classes, sessionsOf, taken, {cap, yearOf, termsBefore={}, 
 
 function renderSwimming(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('Step 4','Swimming',`Pick the weekly session each primary class swims in, term by term. The pool takes one class per period, with ${SWIM_POOL_CAP} periods a week for primary; once those run out, classes may share a period up to ${SWIM_MAX_PUPILS} pupils. Years ${SECONDARY_SWIM_YEARS[0]}–${SECONDARY_SWIM_YEARS[1]} get the pool periods primary leaves. The generator then gives every other session a PE space.`)));
+  m.appendChild(el(head('Step 4','Swimming',`Who swims each term follows the Programme: a year group with Swimming in its list swims, one without it doesn't. Here you pick the weekly session each class swims in, term by term. The pool takes one class per period, with ${SWIM_POOL_CAP} periods a week for primary; once those run out, classes may share a period up to ${SWIM_MAX_PUPILS} pupils. Years ${SECONDARY_SWIM_YEARS[0]}–${SECONDARY_SWIM_YEARS[1]} get the pool periods primary leaves. The generator then gives every other session a PE space.`)));
   if(STATE.periods.length===0){
     m.appendChild(el(`<div class="empty">Add your terms first (Terms &amp; holidays) — swimming is planned term by term.</div>`));
     return;
@@ -2555,7 +2574,7 @@ function renderSwimming(){
     tbody.appendChild(el(`<tr>
       <td><b>${esc(c.name)}</b> <span class="hint">${pupilsOf(c.id) ? pupilsOf(c.id)+' pupils' : 'pupils ?'}</span></td>
       <td class="mono">${terms[c.id]||0} term${terms[c.id]===1?'':'s'} · ${before[c.id]||0} lesson${before[c.id]===1?'':'s'}${(terms[c.id]||0)>=SWIM_MAX_TERMS?' <span class="tag clay">max reached</span>':''}</td>
-      <td><select onchange="setClassSwim('${c.id}', this.value)" style="max-width:340px;"><option value="">— no swimming this term —</option>${opts}</select></td>
+      <td><select onchange="setClassSwim('${c.id}', this.value)" style="max-width:340px;" ${swimWanted(c, pid)===false && !mine ? 'disabled' : ''}><option value="">— no swimming this term —</option>${opts}</select>${progNote(c, pid)}</td>
       <td class="mono">${sess ? sessionDatesInPeriod(sess, period).length : '—'}</td>
     </tr>`));
   });
@@ -2597,7 +2616,7 @@ async function applySwim(save, msg){
   const pid = STATE._swimPeriodId;
   showLoading(msg);
   try{
-    if(await save(pid)) STATE._swimDirty = pid;
+    if(await save(pid)){ STATE._swimDirty = pid; markBuildNeeded(); }
     await loadAll(); render();
   }finally{ hideLoading(); }
 }
@@ -2609,7 +2628,7 @@ function autoArrangeSwimming(){
   const picks = swimPicks(pid);
   const taken = Object.values(picks).map(id=>byId(STATE.sessions, id)).filter(Boolean);
   const period = byId(STATE.periods, pid);
-  const plan = planSwimming(primaryClasses().filter(c=>!picks[c.id]), sessionsOfClass, taken, {
+  const plan = planSwimming(primaryClasses().filter(c=>!picks[c.id] && swimWanted(c, pid)!==false), sessionsOfClass, taken, {
     cap: SWIM_POOL_CAP, yearOf: yearNumOf, termsBefore: swimTerms(period), maxTerms: SWIM_MAX_TERMS,
     prefer: lastSwimSession(period), sizeOf: primaryPupils, maxPupils: SWIM_MAX_PUPILS});
   if(!Object.keys(plan).length){ alert(`Nothing to add: every primary class already swims this term or has had its ${SWIM_MAX_TERMS} terms, or no pool period is free.`); return; }
@@ -2685,7 +2704,8 @@ function toggleSecondaryGroup(key, sessionId, on){
 function autoPickSecondary(){
   const pid = STATE._swimPeriodId;
   const taken = Object.values(swimPicks(pid)).map(id=>byId(STATE.sessions, id)).filter(Boolean);
-  const plan = planSecondaryPool(secondarySlots(), taken, SWIM_POOL_CAP, swimHistory(byId(STATE.periods, pid)));
+  const slots = secondarySlots().map(sl=>({...sl, sessions: sl.sessions.filter(s=>swimWanted(byId(STATE.classes, s.class_id), pid)!==false)})).filter(sl=>sl.sessions.length);
+  const plan = planSecondaryPool(slots, taken, SWIM_POOL_CAP, swimHistory(byId(STATE.periods, pid)));
   if(!plan.length){ alert('Nothing to add: no pool period is left this term, or every free secondary period already has its groups.'); return; }
   return applySwim(async p=>{
     for(const {slot, ticked} of plan) if(!await saveSecondarySlot(p, slot, ticked)) return false;
@@ -2693,6 +2713,12 @@ function autoPickSecondary(){
   }, `Booking the pool for ${plan.length} secondary period${plan.length===1?'':'s'}…`);
 }
 
+// what the Programme says about this class's swimming this term, under its menu on the Swimming page
+function progNote(c, pid){
+  const w = swimWanted(c, pid), yg = (byId(STATE.yearGroups, c.year_group_id)||{}).name || 'its year group';
+  return w===true ? `<div class="hint">Programme: swims this term</div>`
+    : w===false ? `<div class="hint">Programme: no swimming this term. Add Swimming to ${esc(yg)}'s list to change that.</div>` : '';
+}
 function renderSecondaryPool(m, period, picks){
   const years = `Years ${SECONDARY_SWIM_YEARS[0]}–${SECONDARY_SWIM_YEARS[1]}`;
   const slots = secondarySlots();
@@ -2704,13 +2730,6 @@ function renderSecondaryPool(m, period, picks){
   const when = s=>`${DAYS[s.day_of_week].slice(0,3)} ${s.start_time.slice(0,5)}–${s.end_time.slice(0,5)}`;
   const name = id=>(byId(STATE.classes, id)||{}).name||'?';
 
-  const ygSwim = [...new Set(STATE.ygSports
-    .filter(l=>(l.period_id===period.id || !l.period_id) && /swim/i.test((byId(STATE.sports, l.sport_id)||{}).name||''))
-    .map(l=>(byId(STATE.yearGroups, l.year_group_id)||{}).name).filter(Boolean))];
-  if(ygSwim.length){
-    m.appendChild(el(`<div class="conflict-box"><b>The Programme also gives Swimming to ${esc(ygSwim.join(', '))} this term</b>Secondary swimming is planned on this page now. Remove Swimming from those year groups on the Programme page so the pool isn't booked twice.
-      <div style="margin-top:8px;"><button class="btn small" onclick="goPage('programme-setup')">Open Programme →</button></div></div>`));
-  }
 
   const panel = el(`<div class="panel"><h3>Secondary (${years}) — ${esc(period.name)}</h3>
     <div class="row"><button class="btn" onclick="autoPickSecondary()">Give the busiest periods to secondary</button></div>
@@ -2727,7 +2746,8 @@ function renderSecondaryPool(m, period, picks){
       const on = picks[s.class_id]===s.id;
       const elsewhere = !on && picks[s.class_id] ? byId(STATE.sessions, picks[s.class_id]) : null;
       const note = on ? ` · ${lessons[s.id]||0} this term` : elsewhere ? ` · swims ${when(elsewhere)}` : '';
-      return `<label style="display:block;"><input type="checkbox" ${on?'checked':''} ${!on && (why || elsewhere)?'disabled':''} onchange="toggleSecondaryGroup('${slot.key}','${s.id}', this.checked)"> ${esc(name(s.class_id))} <span class="hint">${before[s.class_id]||0} lessons before${esc(note)}</span></label>`;
+      const notInProg = swimWanted(byId(STATE.classes, s.class_id), period.id)===false;
+      return `<label style="display:block;${notInProg && !on ? 'opacity:.55;' : ''}" ${notInProg ? 'title="Programme: no swimming this term"' : ''}><input type="checkbox" ${on?'checked':''} ${!on && (why || elsewhere || notInProg)?'disabled':''} onchange="toggleSecondaryGroup('${slot.key}','${s.id}', this.checked)"> ${esc(name(s.class_id))} <span class="hint">${before[s.class_id]||0} lessons before${esc(note)}</span></label>`;
     }).join('');
     tbody.appendChild(el(`<tr><td class="mono">${when(slot.sessions[0])}</td><td class="mono">${slot.crowd}</td><td>${boxes}${why ? `<div class="hint">${esc(why)}</div>` : ''}</td></tr>`));
   });
@@ -2763,12 +2783,54 @@ async function createSwimBasics(){
    BUILD THE PROGRAMME, every term at once, from the sports per
    year group / term / weekly lesson and each sport's areas
    --------------------------------------------------------- */
+/* Swimming follows the Programme. A class whose list for this term has Swimming gets a swim lesson, by the Swimming
+   page's rules (pool periods, pupils, terms a year, last term's period first); a class whose list leaves it out stops
+   swimming that term. A class with no list for the term keeps what the Swimming page set. Returns what changed. */
+async function syncSwimming(pid){
+  const period = byId(STATE.periods, pid), picks = swimPicks(pid);
+  const drop = Object.keys(picks).filter(cid=>{ const c = byId(STATE.classes, cid); return c && swimWanted(c, pid)===false; });
+  const need = STATE.classes.filter(c=>swimWanted(c, pid)===true && !picks[c.id]);
+  const out = {removed: drop, added: [], full: []};
+  if(!drop.length && !need.length) return out;
+  if(drop.length){
+    await saveSnapshot(`before swimming followed the Programme (${period.name})`);
+    if(!await saveSwimPicks(pid, Object.fromEntries(drop.map(cid=>[cid, ''])))) return null;
+  }
+  if(need.length){
+    if(!await ensureSwimBasics()) return null;
+    const taken = Object.entries(picks).filter(([cid])=>!drop.includes(cid)).map(([,sid])=>byId(STATE.sessions, sid)).filter(Boolean);
+    const opts = {cap: SWIM_POOL_CAP, yearOf: yearNumOf, termsBefore: swimTerms(period), prefer: lastSwimSession(period), sizeOf: primaryPupils, maxPupils: SWIM_MAX_PUPILS};
+    const plan = planSwimming(need.filter(isPrimaryClass), sessionsOfClass, taken, {...opts, maxTerms: SWIM_MAX_TERMS});
+    Object.assign(plan, planSwimming(need.filter(c=>!isPrimaryClass(c)), sessionsOfClass, [...taken, ...Object.values(plan).map(id=>byId(STATE.sessions, id))], opts));
+    if(Object.keys(plan).length && !await saveSwimPicks(pid, plan)) return null;
+    out.added = Object.keys(plan);
+    out.full = need.map(c=>c.id).filter(id=>!plan[id]);
+  }
+  await loadAll();
+  return out;
+}
+
 async function buildProgramme(){
   if(!STATE.periods.length){ alert('Add your terms first (Terms & holidays).'); return; }
   showLoading('Building the programme for every term…');
   try{
-    for(const p of STATE.periods){ if(!await generateTerm(p.id)) break; }
-    STATE._progDirty = false; STATE._swimDirty = null;
+    let failed = null;
+    const swimNews = [], names = ids=>ids.map(id=>(byId(STATE.classes, id)||{}).name).join(', ');
+    for(const p of naturalSortBy(STATE.periods, 'start_date')){
+      const r = await syncSwimming(p.id);
+      if(!r){ failed = p; break; }
+      if(r.removed.length) swimNews.push(`${p.name}: no more swimming for ${names(r.removed)} (Swimming is not in their list)`);
+      if(r.added.length) swimNews.push(`${p.name}: swimming booked for ${names(r.added)}`);
+      if(r.full.length) swimNews.push(`${p.name}: no pool period left (or already ${SWIM_MAX_TERMS} terms this year) for ${names(r.full)}`);
+    }
+    if(swimNews.length) alert('Swimming now follows the Programme:\n\n' + swimNews.join('\n') + '\n\nChoose which lesson each class swims in on the Swimming page.');
+    for(const p of failed ? [] : naturalSortBy(STATE.periods, 'start_date')){
+      let done = false;
+      try{ done = await generateTerm(p.id); }catch(err){ console.error('Build failed for', p.name, err); }
+      if(!done){ failed = p; break; }
+    }
+    if(failed) alert(`Could not build ${failed.name}, so the Calendar may not show your latest changes for it. Nothing you filled in was lost: try "Build the programme" again.`);
+    else { STATE._progDirty = false; STATE._swimDirty = null; try{ localStorage.setItem(buildKey(), 'built'); }catch(e){} }
     await loadAll();
   }finally{ hideLoading(); }
   render();
@@ -2841,7 +2903,7 @@ async function generateTerm(periodId){
     const scheduled = p.rows.length===1 ? p.rows[0].sport_id : seq[Math.min((p.rows[0].period_id ? 0 : weeksBefore) + wi, seq.length-1)];
     if(p.picked) return scheduled; // your pick stands: no free area shows as a conflict to sort out in the Calendar
     // an Auto sport whose areas are taken that day (swimming, a one-off) gives way to another sport of the list
-    const tryOrder = [scheduled, ...classList(cls, periodId).map(l=>l.sport_id).filter(id=>id!==scheduled)];
+    const tryOrder = [scheduled, ...dryList(cls, periodId).map(l=>l.sport_id).filter(id=>id!==scheduled)];
     for(const sportId of tryOrder){
       if(STATE.sportFacilities.some(l=>l.sport_id===sportId && isFree(date, sess.start_time, sess.end_time, l.facility_id))) return sportId;
     }
@@ -3605,7 +3667,8 @@ async function saveWeeklyScheduleAsPDF(){
     hideLoading();
   }
 }
-function printView(page){
+async function printView(page){
+  if(buildNeeded()) await buildProgramme();
   STATE._calAllWeeks = page==='calendar'; // the full calendar prints every week, not only the one on screen
   goPage(page);
   // let the page render before opening the print dialog
