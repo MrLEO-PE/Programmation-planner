@@ -2184,7 +2184,10 @@ const RED_ADVICE = 'To fix: give the sport another area (Programme → Sports &a
 function planTerm(pid){
   const plan = {}, busy = [];
   const termIdx = Math.max(0, termsInOrder().findIndex(p=>p.id===pid));
-  const swim = new Set(Object.values(swimPicks(pid)));
+  // lessons that swim every week this term; a group taking turns in the pool gets a sport for its other weeks
+  const period = byId(STATE.periods, pid), swimWeeks = {};
+  STATE.entries.forEach(e=>{ if(e.period_id===pid && e.status==='manual' && isSwimEntry(e)) swimWeeks[e.session_id] = (swimWeeks[e.session_id]||0)+1; });
+  const swim = new Set(Object.keys(swimWeeks).filter(id=>{ const x = byId(STATE.sessions, id); return x && swimWeeks[id] >= sessionDatesInPeriod(x, period).length; }));
   const sameTime = (a,b)=>a.day_of_week===b.day_of_week && a.start_time<b.end_time && b.start_time<a.end_time;
   const areasOf = id=>STATE.sportFacilities.filter(l=>l.sport_id===id).map(l=>l.facility_id);
   // an area of the sport that no lesson already planned at that time of the week is using (sports share areas)
@@ -2377,8 +2380,11 @@ function lessonPicksPanel(pid){
   const slot = s=>s.start_time.slice(0,5)+'–'+s.end_time.slice(0,5);
   const slots = [...new Set(sessions.map(slot))].sort();
   const card = s=>{
-    const c = byId(STATE.classes, s.class_id), who = `<b>${esc(c.name)}</b>${s.teacher ? ' — '+esc(s.teacher) : ''}`;
-    if(swim.has(s.id)) return `<div class="status-swim" style="border-radius:6px;padding:4px 6px;margin-bottom:4px;">${who}<div class="fac">Swimming (Swimming page)</div></div>`;
+    const c = byId(STATE.classes, s.class_id);
+    let who = `<b>${esc(c.name)}</b>${s.teacher ? ' — '+esc(s.teacher) : ''}`;
+    // swims every week: no menu; takes turns in the pool: a sport for its other weeks
+    if(swim.has(s.id) && !plan[s.id]) return `<div class="status-swim" style="border-radius:6px;padding:4px 6px;margin-bottom:4px;">${who}<div class="fac">Swimming (Swimming page)</div></div>`;
+    if(swim.has(s.id)) who += `<div class="fac">swims some weeks (Swimming page); other weeks:</div>`;
     const own = pickRows(s.id, pid), cur = picksFor(s.id, pid);
     const single = own.length===1 ? sportName(own[0].sport_id) : null;
     const auto = plan[s.id] && !plan[s.id].picked ? sportName(plan[s.id].rows[0].sport_id) : '';
@@ -2409,7 +2415,16 @@ function lessonPicksPanel(pid){
    on every teaching date of that session, so the generator keeps them,
    counts the pool as busy and fills only the other sessions with PE.
    --------------------------------------------------------- */
-const SWIM_POOL_CAP = 20; // weekly pool periods set aside for primary swimming (Gala prep)
+const POOL_CAP_DEFAULT = 20; // weekly pool periods for swimming, primary and Years 7–9 together
+// the school's own limit, set on the Swimming page
+const poolCap = ()=>{ const n = STATE.school && STATE.school.pool_periods; return Number.isInteger(n) && n>=0 ? n : POOL_CAP_DEFAULT; };
+async function setPoolCap(value){
+  const n = Math.round(Number(value));
+  if(!Number.isFinite(n) || n<0 || n>60){ alert('Enter a number of pool periods a week from 0 to 60.'); render(); return; }
+  if(!await dbWrite(sb.from('schools').update({pool_periods: n}).eq('id', STATE.currentSchoolId), 'save pool periods')) return;
+  markBuildNeeded(); // the next build books or frees pool periods to match
+  await loadSchools(); await loadAll(); render();
+}
 const SWIM_MAX_PUPILS = 30; // classes may share a pool period, only once the 20 periods run out, up to this many pupils in the water
 const SWIM_MAX_TERMS = 2; // a primary class swims at least 1 term a year, 2 if there's room, never more
 const SECONDARY_SWIM_YEARS = [7, 9]; // secondary year groups that get the pool periods primary leaves
@@ -2544,7 +2559,7 @@ function planSwimming(classes, sessionsOf, taken, {cap, yearOf, termsBefore={}, 
 
 function renderSwimming(){
   const m = document.getElementById('main');
-  m.appendChild(el(head('Step 4','Swimming',`Who swims each term follows the Programme: a year group with Swimming in its list swims, one without it doesn't. Here you pick the weekly session each class swims in, term by term. The pool takes one class per period, with ${SWIM_POOL_CAP} periods a week for primary; once those run out, classes may share a period up to ${SWIM_MAX_PUPILS} pupils. Years ${SECONDARY_SWIM_YEARS[0]}–${SECONDARY_SWIM_YEARS[1]} get the pool periods primary leaves. The generator then gives every other session a PE space.`)));
+  m.appendChild(el(head('Step 4','Swimming',`Who swims each term follows the Programme: a year group with Swimming in its list swims, one without it doesn't. Here you pick the weekly session each class swims in, term by term. The pool takes one class per period, with ${poolCap()} periods a week for primary; once those run out, classes may share a period up to ${SWIM_MAX_PUPILS} pupils. Years ${SECONDARY_SWIM_YEARS[0]}–${SECONDARY_SWIM_YEARS[1]} get the pool periods primary leaves. The generator then gives every other session a PE space.`)));
   if(STATE.periods.length===0){
     m.appendChild(el(`<div class="empty">Add your terms first (Terms &amp; holidays) — swimming is planned term by term.</div>`));
     return;
@@ -2572,14 +2587,15 @@ function renderSwimming(){
         <select onchange="STATE._swimPeriodId=this.value; render()">
           ${STATE.periods.map(p=>`<option value="${p.id}" ${p.id===pid?'selected':''}>${esc(p.name)} (${p.start_date} → ${p.end_date})</option>`).join('')}
         </select></div>
+      <div class="field" style="max-width:190px;"><label>Pool periods a week (max)</label><input type="number" min="0" max="60" value="${poolCap()}" onchange="setPoolCap(this.value)"></div>
       <button class="btn" style="align-self:flex-end;" onclick="autoArrangeSwimming()">Auto-arrange the rest</button>
       <button class="btn secondary" style="align-self:flex-end;" onclick="clearSwimming()" ${used?'':'disabled'}>Clear this term</button>
     </div>
-    <p class="hint">Auto-arrange keeps every choice already made, then fills free pool periods with the primary classes that have had the fewest terms of swimming, youngest first (Years 1–4 need the practice most), up to ${SWIM_POOL_CAP} a week. A class swims ${SWIM_MAX_TERMS} terms a year at most, in one of its PE periods, and keeps last term's swim period when it's free. When those run out, a class can share a period if both classes have pupil numbers (Classes page) and together they're ${SWIM_MAX_PUPILS} or fewer. Change any class by hand below.</p>
+    <p class="hint">Auto-arrange keeps every choice already made, then fills free pool periods with the primary classes that have had the fewest terms of swimming, youngest first (Years 1–4 need the practice most), up to ${poolCap()} a week. A class swims ${SWIM_MAX_TERMS} terms a year at most, in one of its PE periods, and keeps last term's swim period when it's free. When those run out, a class can share a period if both classes have pupil numbers (Classes page) and together they're ${SWIM_MAX_PUPILS} or fewer. Change any class by hand below.</p>
   </div>`));
 
   m.appendChild(el(`<div class="stat-row">
-    <div class="stat"><div class="n" style="color:${used>SWIM_POOL_CAP?'var(--danger)':'var(--court)'}">${used} / ${SWIM_POOL_CAP}</div><div class="l">Pool periods a week</div></div>
+    <div class="stat"><div class="n" style="color:${used>poolCap()?'var(--danger)':'var(--court)'}">${used} / ${poolCap()}</div><div class="l">Pool periods a week</div></div>
     <div class="stat"><div class="n">${swimming} / ${classes.length}</div><div class="l">Primary classes swimming</div></div>
   </div>`));
 
@@ -2588,8 +2604,8 @@ function renderSwimming(){
       <b>Swimming changed for ${esc(period.name)}</b>Build the programme again so the other lessons get their areas around the pool.
       <div style="margin-top:8px;"><button class="btn small" onclick="buildProgramme()">Build the programme →</button></div></div>`));
   }
-  if(used > SWIM_POOL_CAP){
-    m.appendChild(el(`<div class="conflict-box"><b>${used-SWIM_POOL_CAP} pool period${used-SWIM_POOL_CAP===1?'':'s'} over the limit</b>Only ${SWIM_POOL_CAP} pool periods a week are available for primary and Years ${SECONDARY_SWIM_YEARS[0]}–${SECONDARY_SWIM_YEARS[1]} together. Set some classes to "no swimming" this term.</div>`));
+  if(used > poolCap()){
+    m.appendChild(el(`<div class="conflict-box"><b>${used-poolCap()} pool period${used-poolCap()===1?'':'s'} over the limit</b>Only ${poolCap()} pool periods a week are available for primary and Years ${SECONDARY_SWIM_YEARS[0]}–${SECONDARY_SWIM_YEARS[1]} together. Set some classes to "no swimming" this term.</div>`));
   }
   if(classes.length===0){
     m.appendChild(el(`<div class="empty">No primary classes found. Classes count as primary when their year group (or name) has a year number from 1 to 6.</div>`));
@@ -2669,7 +2685,7 @@ function autoArrangeSwimming(){
   const taken = Object.values(picks).map(id=>byId(STATE.sessions, id)).filter(Boolean);
   const period = byId(STATE.periods, pid);
   const plan = planSwimming(primaryClasses().filter(c=>!picks[c.id] && swimWanted(c, pid)!==false), sessionsOfClass, taken, {
-    cap: SWIM_POOL_CAP, yearOf: yearNumOf, termsBefore: swimTerms(period), maxTerms: SWIM_MAX_TERMS,
+    cap: poolCap(), yearOf: yearNumOf, termsBefore: swimTerms(period), maxTerms: SWIM_MAX_TERMS,
     prefer: lastSwimSession(period), sizeOf: primaryPupils, maxPupils: SWIM_MAX_PUPILS});
   if(!Object.keys(plan).length){
     const out = notInProgramme(primaryClasses().filter(c=>!picks[c.id]), pid);
@@ -2750,14 +2766,14 @@ function autoPickSecondary(){
   const pid = STATE._swimPeriodId;
   const taken = Object.values(swimPicks(pid)).map(id=>byId(STATE.sessions, id)).filter(Boolean);
   const slots = secondarySlots().map(sl=>({...sl, sessions: sl.sessions.filter(s=>swimWanted(byId(STATE.classes, s.class_id), pid)!==false)})).filter(sl=>sl.sessions.length);
-  const plan = planSecondaryPool(slots, taken, SWIM_POOL_CAP, swimHistory(byId(STATE.periods, pid)));
+  const plan = planSecondaryPool(busiestFirst(slots, pid), taken, poolCap(), swimHistory(byId(STATE.periods, pid)));
   if(!plan.length){
     const groups = [...new Map(secondarySlots().flatMap(sl=>sl.sessions).map(s=>[s.class_id, byId(STATE.classes, s.class_id)])).values()].filter(Boolean);
     const out = notInProgramme(groups, pid), term = byId(STATE.periods, pid).name;
-    const left = SWIM_POOL_CAP - poolPeriodsUsed(taken);
+    const left = poolCap() - poolPeriodsUsed(taken);
     alert(out.length===groups.length
       ? `Nothing to add: ${ygNames(out)} have no Swimming in their ${term} list on the Programme page, so none of their groups swims this term.\n\nTo give them pool periods, add Swimming to their list for ${term} (or the whole year).`
-      : left<=0 ? `Nothing to add: all ${SWIM_POOL_CAP} pool periods are taken this term.`
+      : left<=0 ? `Nothing to add: all ${poolCap()} pool periods are taken this term.`
       : `Nothing to add: every free secondary period already has its groups${out.length ? `, and ${ygNames(out)} have no Swimming in their ${term} list on the Programme page` : ''}.`);
     return;
   }
@@ -2778,7 +2794,7 @@ function progNote(c, pid){
 }
 function renderSecondaryPool(m, period, picks){
   const years = `Years ${SECONDARY_SWIM_YEARS[0]}–${SECONDARY_SWIM_YEARS[1]}`;
-  const slots = secondarySlots();
+  const slots = busiestFirst(secondarySlots(), period.id);
   const before = swimHistory(period);
   const taken = Object.values(picks).map(id=>byId(STATE.sessions, id)).filter(Boolean);
   const used = poolPeriodsUsed(taken);
@@ -2793,7 +2809,7 @@ function renderSecondaryPool(m, period, picks){
     <div style="margin-top:8px;"><button class="btn small" onclick="STATE._setupPeriodId='${period.id}'; goPage('programme-setup')">Open Programme →</button></div></div>`));
   const panel = el(`<div class="panel"><h3>Secondary (${years}) — ${esc(period.name)}</h3>
     <div class="row"><button class="btn" onclick="autoPickSecondary()">Give the busiest periods to secondary</button></div>
-    <p class="hint">Secondary gets the pool periods primary leaves: ${Math.max(0, SWIM_POOL_CAP-used)} of ${SWIM_POOL_CAP} left. The busiest periods come first, so every group in the pool frees room in MPH 1, MPH 2 and the other spaces. Tick the groups that swim in a period: two or more take turns week by week (boys A / boys B, or boys / girls). Tick one to give it the whole term and the others their turn next term. A group swims in one period a week at most.</p>
+    <p class="hint">Secondary gets the pool periods primary leaves: ${Math.max(0, poolCap()-used)} of ${poolCap()} left. The busiest periods come first (where lessons have no free area, then where most classes have PE), so every group in the pool frees room in MPH 1, MPH 2 and the other spaces. Tick the groups that swim in a period: two or more take turns week by week (boys A / boys B, or boys / girls). Tick one to give it the whole term and the others their turn next term. A group swims in one period a week at most.</p>
     <table><thead><tr><th>Period</th><th>Classes in PE then</th><th>Groups in the pool</th></tr></thead><tbody></tbody></table></div>`);
   const tbody = panel.querySelector('tbody');
   if(!slots.length) tbody.appendChild(el(`<tr><td colspan="3" class="empty">No ${years} classes with PE found.</td></tr>`));
@@ -2801,7 +2817,7 @@ function renderSecondaryPool(m, period, picks){
     const active = slot.sessions.some(s=>picks[s.class_id]===s.id);
     const blockers = taken.filter(b=>!slot.sessions.some(s=>s.id===b.id) && sameSlot(b, slot.sessions[0]));
     const why = blockers.length ? 'pool taken by ' + blockers.map(b=>name(b.class_id)).join(' + ')
-      : (!active && used >= SWIM_POOL_CAP) ? 'no pool period left' : '';
+      : (!active && used >= poolCap()) ? 'no pool period left' : '';
     const boxes = slot.sessions.map(s=>{
       const on = picks[s.class_id]===s.id;
       const elsewhere = !on && picks[s.class_id] ? byId(STATE.sessions, picks[s.class_id]) : null;
@@ -2809,7 +2825,8 @@ function renderSecondaryPool(m, period, picks){
       const notInProg = swimWanted(byId(STATE.classes, s.class_id), period.id)===false;
       return `<label style="display:block;${notInProg && !on ? 'opacity:.55;' : ''}" ${notInProg ? 'title="Programme: no swimming this term"' : ''}><input type="checkbox" ${on?'checked':''} ${!on && (why || elsewhere || notInProg)?'disabled':''} onchange="toggleSecondaryGroup('${slot.key}','${s.id}', this.checked)"> ${esc(name(s.class_id))} <span class="hint">${before[s.class_id]||0} lessons before${esc(note)}</span></label>`;
     }).join('');
-    tbody.appendChild(el(`<tr><td class="mono">${when(slot.sessions[0])}</td><td class="mono">${slot.crowd}</td><td>${boxes}${why ? `<div class="hint">${esc(why)}</div>` : ''}</td></tr>`));
+    const red = STATE.entries.filter(e=>e.period_id===period.id && e.status==='conflict' && sameSlot(byId(STATE.sessions, e.session_id)||{}, slot.sessions[0])).length;
+    tbody.appendChild(el(`<tr><td class="mono">${when(slot.sessions[0])}</td><td class="mono">${slot.crowd}${red ? ` <span class="tag clay">${red} with no area</span>` : ''}</td><td>${boxes}${why ? `<div class="hint">${esc(why)}</div>` : ''}</td></tr>`));
   });
   m.appendChild(panel);
 }
@@ -2846,25 +2863,58 @@ async function createSwimBasics(){
 /* Swimming follows the Programme. A class whose list for this term has Swimming gets a swim lesson, by the Swimming
    page's rules (pool periods, pupils, terms a year, last term's period first); a class whose list leaves it out stops
    swimming that term. A class with no list for the term keeps what the Swimming page set. Returns what changed. */
+// Secondary pool periods go first where lessons had no free area at the last build, then where most classes have PE,
+// so every group in the pool frees a field or hall for the others.
+function busiestFirst(slots, pid){
+  const red = {};
+  slots.forEach(sl=>{ red[sl.key] = STATE.entries.filter(e=>e.period_id===pid && e.status==='conflict' && sameSlot(byId(STATE.sessions, e.session_id)||{}, sl.sessions[0])).length; });
+  return [...slots].sort((a,b)=>red[b.key]-red[a.key] || b.crowd-a.crowd);
+}
+
 async function syncSwimming(pid){
   const period = byId(STATE.periods, pid), picks = swimPicks(pid);
   const drop = Object.keys(picks).filter(cid=>{ const c = byId(STATE.classes, cid); return c && swimWanted(c, pid)===false; });
   const need = STATE.classes.filter(c=>swimWanted(c, pid)===true && !picks[c.id]);
-  const out = {removed: drop, added: [], full: []};
-  if(!drop.length && !need.length) return out;
-  if(drop.length){
+  // over the weekly pool limit (it was lowered): free whole pool periods, secondary first at the least busy times,
+  // then the primary classes that have swum the most terms
+  const keep = Object.entries(picks).filter(([cid])=>!drop.includes(cid)).map(([cid, sid])=>({c: byId(STATE.classes, cid), s: byId(STATE.sessions, sid)})).filter(k=>k.c && k.s);
+  const trimmed = [];
+  if(poolPeriodsUsed(keep.map(k=>k.s)) > poolCap()){
+    const before = swimTerms(period);
+    const busy = s=>STATE.sessions.filter(x=>sameSlot(x, s)).length + 10*STATE.entries.filter(e=>e.period_id===pid && e.status==='conflict' && sameSlot(byId(STATE.sessions, e.session_id)||{}, s)).length;
+    const order = [...keep].sort((a,b)=>isSecondarySwimClass(b.c)-isSecondarySwimClass(a.c) || (before[b.c.id]||0)-(before[a.c.id]||0) || busy(a.s)-busy(b.s) || yearNumOf(b.c)-yearNumOf(a.c));
+    let left = keep;
+    for(const k of order){
+      if(poolPeriodsUsed(left.map(x=>x.s)) <= poolCap()) break;
+      if(!left.includes(k)) continue;
+      const period_ = left.filter(x=>sameSlot(x.s, k.s)); // everyone in that pool period
+      period_.forEach(x=>trimmed.push(x.c.id));
+      left = left.filter(x=>!period_.includes(x));
+    }
+  }
+  const out = {removed: drop, trimmed, added: [], full: []};
+  if(!drop.length && !need.length && !trimmed.length) return out;
+  if(drop.length || trimmed.length){
     await saveSnapshot(`before swimming followed the Programme (${period.name})`);
-    if(!await saveSwimPicks(pid, Object.fromEntries(drop.map(cid=>[cid, ''])))) return null;
+    if(!await saveSwimPicks(pid, Object.fromEntries([...drop, ...trimmed].map(cid=>[cid, ''])))) return null;
   }
   if(need.length){
     if(!await ensureSwimBasics()) return null;
-    const taken = Object.entries(picks).filter(([cid])=>!drop.includes(cid)).map(([,sid])=>byId(STATE.sessions, sid)).filter(Boolean);
-    const opts = {cap: SWIM_POOL_CAP, yearOf: yearNumOf, termsBefore: swimTerms(period), prefer: lastSwimSession(period), sizeOf: primaryPupils, maxPupils: SWIM_MAX_PUPILS};
+    const taken = Object.entries(picks).filter(([cid])=>!drop.includes(cid) && !trimmed.includes(cid)).map(([,sid])=>byId(STATE.sessions, sid)).filter(Boolean);
+    const opts = {cap: poolCap(), yearOf: yearNumOf, termsBefore: swimTerms(period), prefer: lastSwimSession(period), sizeOf: primaryPupils, maxPupils: SWIM_MAX_PUPILS};
     const plan = planSwimming(need.filter(isPrimaryClass), sessionsOfClass, taken, {...opts, maxTerms: SWIM_MAX_TERMS});
-    Object.assign(plan, planSwimming(need.filter(c=>!isPrimaryClass(c)), sessionsOfClass, [...taken, ...Object.values(plan).map(id=>byId(STATE.sessions, id))], opts));
+    Object.assign(plan, planSwimming(need.filter(c=>!isPrimaryClass(c) && !isSecondarySwimClass(c)), sessionsOfClass, [...taken, ...Object.values(plan).map(id=>byId(STATE.sessions, id))], opts));
     if(Object.keys(plan).length && !await saveSwimPicks(pid, plan)) return null;
     out.added = Object.keys(plan);
-    out.full = need.map(c=>c.id).filter(id=>!plan[id]);
+    // Years 7–9: the pool periods left, busiest first; groups sharing a period take turns week by week (Swimming page rules)
+    const sec = new Set(need.filter(isSecondarySwimClass).map(c=>c.id));
+    if(sec.size){
+      const slots = busiestFirst(secondarySlots().map(sl=>({...sl, sessions: sl.sessions.filter(x=>sec.has(x.class_id))})).filter(sl=>sl.sessions.length), pid);
+      const secPlan = planSecondaryPool(slots, [...taken, ...Object.values(plan).map(id=>byId(STATE.sessions, id))], poolCap(), swimHistory(period));
+      for(const {slot, ticked} of secPlan) if(!await saveSecondarySlot(pid, slot, ticked)) return null;
+      secPlan.forEach(({ticked})=>ticked.forEach(x=>out.added.push(x.class_id)));
+    }
+    out.full = need.map(c=>c.id).filter(id=>!out.added.includes(id));
   }
   await loadAll();
   return out;
@@ -2880,6 +2930,7 @@ async function buildProgramme(){
       const r = await syncSwimming(p.id);
       if(!r){ failed = p; break; }
       if(r.removed.length) swimNews.push(`${p.name}: no more swimming for ${names(r.removed)} (Swimming is not in their list)`);
+      if(r.trimmed.length) swimNews.push(`${p.name}: no more swimming for ${names(r.trimmed)} (only ${poolCap()} pool periods a week)`);
       if(r.added.length) swimNews.push(`${p.name}: swimming booked for ${names(r.added)}`);
       if(r.full.length) swimNews.push(`${p.name}: no pool period left (or already ${SWIM_MAX_TERMS} terms this year) for ${names(r.full)}`);
     }
