@@ -2155,6 +2155,28 @@ async function pickLessonSport(sessId, sel){
   render();
 }
 
+// Why lessons have no free area: one line per time of the week and sport, e.g. "Fri 08:45 · team games for 2I, 3S: ..."
+function conflictReasons(entries){
+  const groups = {};
+  entries.filter(e=>e.status==='conflict').forEach(e=>{
+    const s = byId(STATE.sessions, e.session_id);
+    if(!s) return;
+    const g = groups[s.day_of_week+'|'+s.start_time+'|'+e.sport_id] ||= {s, sport: e.sport_id, date: e.date, classes: new Set()};
+    g.classes.add((byId(STATE.classes, e.class_id)||{}).name || '?');
+  });
+  const name = e=>(byId(STATE.classes, e.class_id)||{}).name || '?';
+  return Object.values(groups).sort((a,b)=>a.s.day_of_week-b.s.day_of_week || a.s.start_time.localeCompare(b.s.start_time)).map(g=>{
+    const ids = STATE.sportFacilities.filter(l=>l.sport_id===g.sport).map(l=>l.facility_id);
+    const areas = ids.map(id=>(byId(STATE.facilities, id)||{}).name).filter(Boolean);
+    // who is in those areas at that time (on the first red date)
+    const holders = STATE.entries.filter(x=>x.date===g.date && ids.includes(x.facility_id) && timesOverlap(byId(STATE.sessions, x.session_id)||{}, g.s))
+      .map(x=>`${name(x)} (${sportName(x.sport_id)})`);
+    return `${DAYS[g.s.day_of_week].slice(0,3)} ${g.s.start_time.slice(0,5)} · ${sportName(g.sport)} for ${[...g.classes].join(', ')}: `
+      + (areas.length ? `${areas.join(', ')} ${holders.length ? 'already used by '+holders.join(', ') : 'taken then'}` : 'it has no area yet');
+  });
+}
+const RED_ADVICE = 'To fix: give the sport another area (Programme → Sports &amp; areas), add another sport to the year group\'s list, or pick a free space in the red lesson.';
+
 /* Each lesson's sport(s) for one term: {sessionId: {rows:[{sport_id, weeks, period_id}], picked}}. Your picks stay.
    Every other lesson gets one sport from its class's list for the whole term: a sport kept for this term (T2) first,
    then one whose areas still have room at that time of the week, different from the class's other lessons where it
@@ -2164,21 +2186,38 @@ function planTerm(pid){
   const termIdx = Math.max(0, termsInOrder().findIndex(p=>p.id===pid));
   const swim = new Set(Object.values(swimPicks(pid)));
   const sameTime = (a,b)=>a.day_of_week===b.day_of_week && a.start_time<b.end_time && b.start_time<a.end_time;
+  const areasOf = id=>STATE.sportFacilities.filter(l=>l.sport_id===id).map(l=>l.facility_id);
   // an area of the sport that no lesson already planned at that time of the week is using (sports share areas)
-  const room = (s, id)=>STATE.sportFacilities.filter(l=>l.sport_id===id).map(l=>l.facility_id).find(f=>!busy.some(b=>b.f===f && sameTime(b.s, s)));
-  const take = (s, id)=>busy.push({s, f: room(s, id)});
+  const room = (s, id, not)=>areasOf(id).find(f=>f!==not && !busy.some(b=>b.f===f && sameTime(b.s, s)));
+  const take = (s, id, auto)=>{ const b = {s, f: room(s, id), auto}; busy.push(b); if(plan[s.id]) plan[s.id].f = b.f; return b; };
   const clsOf = s=>byId(STATE.classes, s.class_id);
   const pool = poolFacility();
   swim.forEach(id=>{ const s = byId(STATE.sessions, id); if(s && pool) busy.push({s, f: pool.id}); });
-  STATE.sessions.forEach(s=>{ const rows = picksFor(s.id, pid); if(rows.length){ plan[s.id] = {rows, picked:true}; take(s, rows[0].sport_id); } });
+  STATE.sessions.forEach(s=>{ const rows = picksFor(s.id, pid); if(rows.length){ plan[s.id] = {rows, picked:true}; take(s, rows[0].sport_id, false); } });
   const week = {}; // class id -> its lessons, Monday first
   STATE.sessions.forEach(s=>(week[s.class_id] ||= []).push(s));
   Object.values(week).forEach(l=>l.sort((a,b)=>a.day_of_week-b.day_of_week || a.start_time.localeCompare(b.start_time)));
   const offset = {};
   STATE.yearGroups.forEach(yg=>STATE.classes.filter(c=>c.year_group_id===yg.id).forEach((c,i)=>{ offset[c.id] = i; }));
-  // older year groups choose first, as they claim areas first when building
-  const order = STATE.sessions.filter(clsOf).sort((a,b)=>yearNumOf(clsOf(b))-yearNumOf(clsOf(a))
+  // lessons with the fewest areas to choose from go first (a class that only has "team games" in MPH 1 / MPH 2 before
+  // one that can also use the fields), then older year groups
+  const choice = {};
+  STATE.sessions.forEach(s=>{ const c = clsOf(s); if(c) choice[s.id] = new Set(dryList(c, pid).flatMap(l=>areasOf(l.sport_id))).size; });
+  const order = STATE.sessions.filter(clsOf).sort((a,b)=>choice[a.id]-choice[b.id] || yearNumOf(clsOf(b))-yearNumOf(clsOf(a))
     || naturalCollator.compare(clsOf(a).name, clsOf(b).name) || week[a.class_id].indexOf(a)-week[b.class_id].indexOf(b));
+  // no room left: another Auto lesson at that time that holds one of these areas moves to one of its other sports
+  const makeRoom = (s, cands)=>{
+    for(const id of cands) for(const f of areasOf(id)){
+      const b = busy.find(b=>b.auto && b.f===f && sameTime(b.s, s));
+      if(!b) continue;
+      const x = b.s, now = plan[x.id].rows[0].sport_id;
+      b.f = null; // as if x left f
+      const y = dryList(clsOf(x), pid).map(l=>l.sport_id).find(y=>y!==now && room(x, y, f));
+      if(y){ b.f = room(x, y, f); plan[x.id].rows[0].sport_id = y; plan[x.id].f = b.f; return id; }
+      b.f = f;
+    }
+    return null;
+  };
   order.forEach(s=>{
     if(plan[s.id] || swim.has(s.id)) return;
     const c = clsOf(s), list = dryList(c, pid);
@@ -2190,9 +2229,9 @@ function planTerm(pid){
     // a sport kept for this term must happen: the class's last lesson takes it even with no room (shown as a conflict)
     const missing = turn.filter(l=>l.pin_period_id===pid && !siblings.includes(l.sport_id)).map(l=>l.sport_id);
     const lastChance = !mine.some(x=>x!==s && !plan[x.id] && !swim.has(x.id));
-    const pick = cands.find(id=>room(s,id) && !siblings.includes(id)) || (lastChance && missing[0]) || cands.find(id=>room(s,id)) || cands[0];
+    const pick = cands.find(id=>room(s,id) && !siblings.includes(id)) || (lastChance && missing[0]) || cands.find(id=>room(s,id)) || makeRoom(s, cands) || cands[0];
     plan[s.id] = {rows:[{sport_id: pick, weeks: null, period_id: pid}], picked:false};
-    take(s, pick);
+    take(s, pick, true);
   });
   return plan;
 }
@@ -2321,6 +2360,7 @@ function renderProgrammeSetup(){
   const clashes = STATE.entries.filter(e=>e.status==='conflict').length;
   m.appendChild(el(`<div class="panel"><h3>Build the programme</h3>
     <p class="hint">${planned ? `${planned} lessons planned across your terms${clashes ? `, <b>${clashes} with no free area</b> (pick one in the Calendar)` : ''}.` : 'Not built yet.'} Rebuilding keeps swimming and anything you set by hand.</p>
+    ${clashes ? `<details style="margin:8px 0;"><summary>Why ${clashes} lessons have no free area</summary><ul class="hint" style="margin:6px 0 0 18px;">${conflictReasons(STATE.entries).map(r=>`<li>${esc(r)}</li>`).join('')}</ul><p class="hint">${RED_ADVICE}</p></details>` : ''}
     <button class="btn ${buildNeeded() || !planned ? '' : 'secondary'}" onclick="buildProgramme()">Build the programme for every term</button>
     ${buildNeeded() ? '<span class="tag clay">changed since the last build: the Calendar rebuilds by itself when you open it</span>' : ''}
     ${planned ? `<button class="btn secondary" onclick="goPage('calendar')">Open the calendar →</button>` : ''}</div>`));
@@ -2574,7 +2614,7 @@ function renderSwimming(){
     tbody.appendChild(el(`<tr>
       <td><b>${esc(c.name)}</b> <span class="hint">${pupilsOf(c.id) ? pupilsOf(c.id)+' pupils' : 'pupils ?'}</span></td>
       <td class="mono">${terms[c.id]||0} term${terms[c.id]===1?'':'s'} · ${before[c.id]||0} lesson${before[c.id]===1?'':'s'}${(terms[c.id]||0)>=SWIM_MAX_TERMS?' <span class="tag clay">max reached</span>':''}</td>
-      <td><select onchange="setClassSwim('${c.id}', this.value)" style="max-width:340px;" ${swimWanted(c, pid)===false && !mine ? 'disabled' : ''}><option value="">— no swimming this term —</option>${opts}</select>${progNote(c, pid)}</td>
+      <td><select onchange="setClassSwim('${c.id}', this.value)" style="max-width:340px;" ${swimWanted(c, pid)===false && !mine ? 'disabled' : ''}><option value="" ${swimWanted(c, pid)===true ? 'disabled' : ''}>— no swimming this term —</option>${opts}</select>${progNote(c, pid)}</td>
       <td class="mono">${sess ? sessionDatesInPeriod(sess, period).length : '—'}</td>
     </tr>`));
   });
@@ -2631,13 +2671,18 @@ function autoArrangeSwimming(){
   const plan = planSwimming(primaryClasses().filter(c=>!picks[c.id] && swimWanted(c, pid)!==false), sessionsOfClass, taken, {
     cap: SWIM_POOL_CAP, yearOf: yearNumOf, termsBefore: swimTerms(period), maxTerms: SWIM_MAX_TERMS,
     prefer: lastSwimSession(period), sizeOf: primaryPupils, maxPupils: SWIM_MAX_PUPILS});
-  if(!Object.keys(plan).length){ alert(`Nothing to add: every primary class already swims this term or has had its ${SWIM_MAX_TERMS} terms, or no pool period is free.`); return; }
+  if(!Object.keys(plan).length){
+    const out = notInProgramme(primaryClasses().filter(c=>!picks[c.id]), pid);
+    alert(`Nothing to add: every primary class already swims this term or has had its ${SWIM_MAX_TERMS} terms, or no pool period is free.`
+      + (out.length ? `\n\n${ygNames(out)} have no Swimming in their ${period.name} list on the Programme page, so they don't swim this term. Add Swimming to their list to change that.` : ''));
+    return;
+  }
   return applySwimPicks(plan, `Booking the pool for ${Object.keys(plan).length} classes…`);
 }
 
 function clearSwimming(){
   const picks = swimPicks(STATE._swimPeriodId);
-  if(!confirm(`Remove swimming for all ${Object.keys(picks).length} classes this term?`)) return;
+  if(!confirm(`Remove swimming for all ${Object.keys(picks).length} classes this term?\n\nYear groups with Swimming in their Programme list for this term get a swim lesson again the next time the programme builds.`)) return;
   return applySwimPicks(Object.fromEntries(Object.keys(picks).map(cid=>[cid,''])), 'Clearing swimming…');
 }
 
@@ -2706,17 +2751,29 @@ function autoPickSecondary(){
   const taken = Object.values(swimPicks(pid)).map(id=>byId(STATE.sessions, id)).filter(Boolean);
   const slots = secondarySlots().map(sl=>({...sl, sessions: sl.sessions.filter(s=>swimWanted(byId(STATE.classes, s.class_id), pid)!==false)})).filter(sl=>sl.sessions.length);
   const plan = planSecondaryPool(slots, taken, SWIM_POOL_CAP, swimHistory(byId(STATE.periods, pid)));
-  if(!plan.length){ alert('Nothing to add: no pool period is left this term, or every free secondary period already has its groups.'); return; }
+  if(!plan.length){
+    const groups = [...new Map(secondarySlots().flatMap(sl=>sl.sessions).map(s=>[s.class_id, byId(STATE.classes, s.class_id)])).values()].filter(Boolean);
+    const out = notInProgramme(groups, pid), term = byId(STATE.periods, pid).name;
+    const left = SWIM_POOL_CAP - poolPeriodsUsed(taken);
+    alert(out.length===groups.length
+      ? `Nothing to add: ${ygNames(out)} have no Swimming in their ${term} list on the Programme page, so none of their groups swims this term.\n\nTo give them pool periods, add Swimming to their list for ${term} (or the whole year).`
+      : left<=0 ? `Nothing to add: all ${SWIM_POOL_CAP} pool periods are taken this term.`
+      : `Nothing to add: every free secondary period already has its groups${out.length ? `, and ${ygNames(out)} have no Swimming in their ${term} list on the Programme page` : ''}.`);
+    return;
+  }
   return applySwim(async p=>{
     for(const {slot, ticked} of plan) if(!await saveSecondarySlot(p, slot, ticked)) return false;
     return true;
   }, `Booking the pool for ${plan.length} secondary period${plan.length===1?'':'s'}…`);
 }
 
+const ygNames = classes=>[...new Set(classes.map(c=>(byId(STATE.yearGroups, c.year_group_id)||{}).name || c.name))].sort(naturalCollator.compare).join(', ');
+const notInProgramme = (classes, pid)=>classes.filter(c=>swimWanted(c, pid)===false);
+
 // what the Programme says about this class's swimming this term, under its menu on the Swimming page
 function progNote(c, pid){
   const w = swimWanted(c, pid), yg = (byId(STATE.yearGroups, c.year_group_id)||{}).name || 'its year group';
-  return w===true ? `<div class="hint">Programme: swims this term</div>`
+  return w===true ? `<div class="hint">Programme: swims this term${swimPicks(pid)[c.id] ? '' : ' (booked when the programme builds)'}</div>`
     : w===false ? `<div class="hint">Programme: no swimming this term. Add Swimming to ${esc(yg)}'s list to change that.</div>` : '';
 }
 function renderSecondaryPool(m, period, picks){
@@ -2731,6 +2788,9 @@ function renderSecondaryPool(m, period, picks){
   const name = id=>(byId(STATE.classes, id)||{}).name||'?';
 
 
+  const outYgs = ygNames(notInProgramme([...new Map(slots.flatMap(sl=>sl.sessions).map(s=>[s.class_id, byId(STATE.classes, s.class_id)])).values()].filter(Boolean), period.id));
+  if(outYgs) m.appendChild(el(`<div class="conflict-box" style="border-color:var(--gold);background:#fdf1de;color:var(--gold);"><b>${esc(outYgs)}: no Swimming in their ${esc(period.name)} list</b>Who swims follows the Programme, so their groups are greyed out below. Add Swimming to their list for ${esc(period.name)} (or the whole year) to give them pool periods.
+    <div style="margin-top:8px;"><button class="btn small" onclick="STATE._setupPeriodId='${period.id}'; goPage('programme-setup')">Open Programme →</button></div></div>`));
   const panel = el(`<div class="panel"><h3>Secondary (${years}) — ${esc(period.name)}</h3>
     <div class="row"><button class="btn" onclick="autoPickSecondary()">Give the busiest periods to secondary</button></div>
     <p class="hint">Secondary gets the pool periods primary leaves: ${Math.max(0, SWIM_POOL_CAP-used)} of ${SWIM_POOL_CAP} left. The busiest periods come first, so every group in the pool frees room in MPH 1, MPH 2 and the other spaces. Tick the groups that swim in a period: two or more take turns week by week (boys A / boys B, or boys / girls). Tick one to give it the whole term and the others their turn next term. A group swims in one period a week at most.</p>
@@ -2932,7 +2992,8 @@ async function generateTerm(periodId){
         // four fighting over one sport's facilities.
         const sportId = pickSportForSlot(ygId, date, sess, cls);
         if(!sportId){ continue; }
-        const facOptions = STATE.sportFacilities.filter(l=>l.sport_id===sportId).map(l=>l.facility_id);
+        const kept = plan[sess.id] && plan[sess.id].f;
+        const facOptions = STATE.sportFacilities.filter(l=>l.sport_id===sportId).map(l=>l.facility_id).sort((a,b)=>(b===kept)-(a===kept));
         let chosenFacility = null;
         for(const facId of facOptions){
           if(isFree(date, sess.start_time, sess.end_time, facId)){ chosenFacility = facId; break; }
@@ -3035,7 +3096,7 @@ function renderCalendar(){
   const legend = el(`<div class="legend">
     <span><i style="background:var(--court-dim)"></i>Generated</span>
     <span><i style="background:#fdf1de"></i>Manually set / rescued</span>
-    <span><i style="background:#dbe8f7"></i>Swimming (set on the Swimming page)</span>
+    <span><i style="background:#dbe8f7"></i>Swimming</span>
     <span><i style="background:var(--danger-dim)"></i>Conflict — pick a free space in the cell</span>
     <span><i style="border:1px dashed var(--muted)"></i>No sport yet — build the programme</span>
   </div>`);
@@ -3184,6 +3245,9 @@ function renderCalendar(){
       }).join('');
       tbody.appendChild(el(`<tr><td class="mono"><b>${slot}</b></td>${cells}</tr>`));
     });
+    const red = STATE._calAllWeeks ? [] : conflictReasons(weekEntries);
+    if(red.length) m.appendChild(el(`<div class="conflict-box"><b>${weekEntries.filter(e=>e.status==='conflict').length} lessons this week have no free area</b>
+      <ul style="margin:6px 0 6px 18px;">${red.map(r=>`<li>${esc(r)}</li>`).join('')}</ul>${RED_ADVICE}</div>`));
     m.appendChild(wkPanel);
   });
 
