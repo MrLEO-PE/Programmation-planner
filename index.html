@@ -2192,7 +2192,14 @@ function planTerm(pid){
   const seqOf = rows=>{ const out = rows.flatMap(r=>Array(Math.max(1, r.weeks||total)).fill(r.sport_id)); while(out.length<total) out.push(out[out.length-1]); return out.slice(0, total); };
   const reg = (s, rows)=>use.push({s, seq: seqOf(rows)});
   // weeks where this lesson's sport would have more classes at that time than the sport has areas
-  const overflow = (s, seq)=>seq.reduce((n, id, w)=>n + (use.filter(u=>u.seq[w]===id && sameTime(u.s, s)).length + 1 > STATE.sportFacilities.filter(l=>l.sport_id===id).length ? 1 : 0), 0);
+  // weeks where this lesson would find no free area: the lessons already planned at that time each take the first free
+  // area of their sport that week (areas shared between sports count), then this one needs one of its sport's areas
+  const areaIds = id=>STATE.sportFacilities.filter(l=>l.sport_id===id).map(l=>l.facility_id);
+  const overflow = (s, seq)=>seq.reduce((n, id, w)=>{
+    const taken = new Set();
+    use.filter(u=>sameTime(u.s, s)).forEach(u=>{ const f = areaIds(u.seq[w]).find(f=>!taken.has(f)); if(f) taken.add(f); });
+    return n + (areaIds(id).some(f=>!taken.has(f)) ? 0 : 1);
+  }, 0);
   const termIdx = Math.max(0, termsInOrder().findIndex(p=>p.id===pid));
   // lessons that swim every week this term; a group taking turns in the pool gets a sport for its other weeks
   const period = byId(STATE.periods, pid), swimWeeks = {};
@@ -2241,23 +2248,35 @@ function planTerm(pid){
       // for each class and lesson so classes on at the same time are on different sports
       const full = list.filter(l=>!l.block_weeks), timed = list.filter(l=>l.block_weeks), off = offset[c.id]||0;
       const free = week[c.id].filter(x=>!swim.has(x.id) && !(plan[x.id] && plan[x.id].picked));
-      const k = free.indexOf(s), fullCount = Math.min(full.length, Math.max(0, free.length-1));
-      let rows;
-      if(k < fullCount) rows = [{sport_id: full[(k+off) % full.length].sport_id, weeks: null, period_id: pid}];
-      else {
-        // try each block as the starting one and keep the start where the areas have room in the most weeks
-        let best = null;
-        for(let j = 0; j < timed.length; j++){
-          const first = (off + k - fullCount + j) % timed.length, cand = [];
-          for(let sum = 0, i = 0; sum < total; i++){ const l = timed[(first+i) % timed.length]; cand.push({sport_id: l.sport_id, weeks: l.block_weeks, period_id: pid}); sum += l.block_weeks; }
-          const o = overflow(s, seqOf(cand));
-          if(!best || o < best.o) best = {o, cand};
-        }
-        rows = best.cand;
+      // plan all the class's lessons at once: try every way of giving the full-term sports to some lessons (the
+      // others follow the blocks, from the best start) and keep the one where the areas have room in the most weeks
+      const fullCount = Math.min(full.length, Math.max(0, free.length-1));
+      const fulls = Array.from({length: fullCount}, (_, j)=>full[(j+off) % full.length].sport_id);
+      const perms = (arr, n)=>n===0 ? [[]] : arr.flatMap((x, i)=>perms([...arr.slice(0, i), ...arr.slice(i+1)], n-1).map(r=>[x, ...r]));
+      let best = null;
+      for(const pick of perms(free, fullCount)){
+        const mark = use.length, assign = new Map();
+        let o = 0;
+        pick.forEach((x, j)=>{ const rows = [{sport_id: fulls[j], weeks: null, period_id: pid}]; o += overflow(x, seqOf(rows)); use.push({s: x, seq: seqOf(rows)}); assign.set(x.id, rows); });
+        free.filter(x=>!pick.includes(x)).forEach((x, kb)=>{
+          let b = null;
+          for(let j = 0; j < timed.length; j++){
+            const first = (off + kb + j) % timed.length, cand = [];
+            for(let sum = 0, i = 0; sum < total; i++){ const l = timed[(first+i) % timed.length]; cand.push({sport_id: l.sport_id, weeks: l.block_weeks, period_id: pid}); sum += l.block_weeks; }
+            const oo = overflow(x, seqOf(cand));
+            if(!b || oo < b.o) b = {o: oo, cand};
+          }
+          o += b.o; use.push({s: x, seq: seqOf(b.cand)}); assign.set(x.id, b.cand);
+        });
+        use.length = mark;
+        if(!best || o < best.o) best = {o, assign};
       }
-      plan[s.id] = {rows, picked:false, blocks:true}; // blocks keep their sports and weeks exactly: no area shows red, never swapped
-      take(s, rows[0].sport_id, false);
-      reg(s, rows);
+      free.forEach(x=>{
+        const rows = best.assign.get(x.id);
+        plan[x.id] = {rows, picked:false, blocks:true}; // blocks keep their sports and weeks exactly: no area shows red, never swapped
+        take(x, rows[0].sport_id, false);
+        reg(x, rows);
+      });
       return;
     }
     const mine = week[c.id], start = ((offset[c.id]||0) + mine.indexOf(s) + termIdx*mine.length) % list.length;
@@ -3090,9 +3109,14 @@ async function generateTerm(periodId){
     if(unavailableDates.has(date)) continue;
     const dow = new Date(date+'T00:00:00').getDay(); // 0=Sun
     const dowIdx = dow===0 ? 6 : dow-1; // convert to 0=Mon
-    for(const cls of classes){
-      const sessionsForDay = STATE.sessions.filter(s=>s.class_id===cls.id && s.day_of_week===dowIdx);
-      for(const sess of sessionsForDay){
+    // today's lessons: those whose sport has the fewest areas take theirs first (one Table Tennis hall before two MPHs),
+    // older year groups first among equals
+    const todays = classes.flatMap(cls=>STATE.sessions.filter(s=>s.class_id===cls.id && s.day_of_week===dowIdx).map(sess=>({cls, sess})));
+    const planned = x=>{ const p = plan[x.sess.id]; return p ? STATE.sportFacilities.filter(l=>l.sport_id===p.rows[0].sport_id).length : 99; };
+    todays.sort((a,b)=>planned(a)-planned(b)); // stable: keeps the older-first order among equals
+    const dayStart = newEntries.length;
+    for(const {cls, sess} of todays){
+      {
         // skip if manual entry already covers this class/session/date
         if(keepManual.some(e=>e.class_id===cls.id && e.session_id===sess.id && e.date===date)) continue;
         const ygId = cls.year_group_id;
@@ -3120,6 +3144,22 @@ async function generateTerm(periodId){
         });
       }
     }
+    // repair: a lesson left without an area takes one held by another lesson at that time, which moves to another
+    // free area of its own sport
+    const today = newEntries.slice(dayStart);
+    const sessOf = e=>byId(STATE.sessions, e.session_id);
+    const usedAt = (e, f, skip)=>[...today, ...keepManual.filter(k=>k.date===date)].some(x=>x!==skip && x!==e && x.facility_id===f && timesOverlap(sessOf(x)||{}, sessOf(e)));
+    today.filter(e=>e.status==='conflict').forEach(e=>{
+      for(const f of STATE.sportFacilities.filter(l=>l.sport_id===e.sport_id).map(l=>l.facility_id)){
+        const holder = today.find(x=>x!==e && x.facility_id===f && timesOverlap(sessOf(x), sessOf(e)));
+        if(!holder) continue;
+        const other = STATE.sportFacilities.filter(l=>l.sport_id===holder.sport_id).map(l=>l.facility_id).find(g=>g!==f && !usedAt(holder, g, e));
+        if(!other) continue;
+        holder.facility_id = other; markOccupied(date, sessOf(holder).start_time, sessOf(holder).end_time, other);
+        e.facility_id = f; e.status = 'generated';
+        break;
+      }
+    });
   }
 
   if(newEntries.length){
