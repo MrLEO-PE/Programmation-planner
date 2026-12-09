@@ -2011,8 +2011,8 @@ function parseSportList(text){
   return String(text||'').split(/[,;\n]+/).map(t=>t.trim()).filter(Boolean).map(t=>{
     let weeks = null, term = null, m;
     // "6w", "T3" / "(Term 3)" at the end, in either order
-    while((m = t.match(/^(.*\S)\s+\(?(?:(\d{1,2})\s*(?:w|wk|wks|week|weeks)|(?:t|term\s*)(\d))\)?$/i))){
-      if(m[2]) weeks = +m[2]; else term = +m[3];
+    while((m = t.match(/^(.*\S)\s+\(?(?:(\d{1,2})\s*(?:w|wk|wks|week|weeks)|(?:t|term\s*)(\d)|(?:full|whole|all)\s*(?:term|year))\)?$/i))){
+      if(m[2]) weeks = +m[2]; else if(m[3]) term = +m[3];
       t = m[1];
     }
     return {name: t, weeks, term};
@@ -2037,7 +2037,7 @@ function groupsOf(ygId){ const gs = new Set(STATE.classes.filter(c=>c.year_group
 
 // a year group's list for a scope; group '' = the whole year group, or 'Girls' / 'Boys' / 'Mixed'
 const listRows = (ygId, scope, group='')=>uniqBySport(STATE.ygSports.filter(l=>l.year_group_id===ygId && inScope(l, scope) && (l.group||'')===group));
-const listText = (ygId, scope, group='')=>listRows(ygId, scope, group).map(l=>sportName(l.sport_id)+pinText(l)).join(', ');
+const listText = (ygId, scope, group='')=>listRows(ygId, scope, group).map(l=>sportName(l.sport_id)+(l.block_weeks ? ' '+l.block_weeks+'w' : '')+pinText(l)).join(', ');
 // The sports a class can do: its group's list, else its year group's; in a term, the term's own list, else the
 // whole year's without the sports kept for another term.
 function classList(cls, scope){
@@ -2075,7 +2075,7 @@ async function saveSportList(ygId, scope, text, group=''){
     const sp = await findOrAdd('sports', i.name);
     if(!sp) return false;
     if(rows.some(r=>r.sport_id===sp.id)) continue;
-    rows.push({school_id: STATE.currentSchoolId, year_group_id: ygId, period_id: scope===YEAR ? null : scope, group, sport_id: sp.id,
+    rows.push({school_id: STATE.currentSchoolId, year_group_id: ygId, period_id: scope===YEAR ? null : scope, group, sport_id: sp.id, block_weeks: i.weeks || null,
       pin_period_id: scope===YEAR && i.term ? (termsInOrder()[i.term-1]||{}).id || null : null});
   }
   const old = STATE.ygSports.filter(l=>l.year_group_id===ygId && inScope(l, scope) && (l.group||'')===group).map(l=>l.id);
@@ -2225,6 +2225,24 @@ function planTerm(pid){
     if(plan[s.id] || swim.has(s.id)) return;
     const c = clsOf(s), list = dryList(c, pid);
     if(!list.length) return;
+    if(list.some(l=>l.block_weeks)){
+      // "TT 4w, Dance 4w, Basketball": sports without weeks run the whole term in one lesson each (one lesson is always
+      // left for the blocks); the blocks follow each other, repeating until the term ends, starting at a different block
+      // for each class and lesson so classes on at the same time are on different sports
+      const full = list.filter(l=>!l.block_weeks), timed = list.filter(l=>l.block_weeks), off = offset[c.id]||0;
+      const free = week[c.id].filter(x=>!swim.has(x.id) && !(plan[x.id] && plan[x.id].picked));
+      const k = free.indexOf(s), fullCount = Math.min(full.length, Math.max(0, free.length-1));
+      let rows;
+      if(k < fullCount) rows = [{sport_id: full[(k+off) % full.length].sport_id, weeks: null, period_id: pid}];
+      else {
+        rows = [];
+        const total = weeksInPeriod(byId(STATE.periods, pid)) || 1, first = (off + k - fullCount) % timed.length;
+        for(let sum = 0, i = 0; sum < total; i++){ const l = timed[(first+i) % timed.length]; rows.push({sport_id: l.sport_id, weeks: l.block_weeks, period_id: pid}); sum += l.block_weeks; }
+      }
+      plan[s.id] = {rows, picked:false};
+      take(s, rows[0].sport_id, false);
+      return;
+    }
     const mine = week[c.id], start = ((offset[c.id]||0) + mine.indexOf(s) + termIdx*mine.length) % list.length;
     const turn = [...list.slice(start), ...list.slice(0, start)];
     const cands = [...turn.filter(l=>l.pin_period_id===pid), ...turn.filter(l=>l.pin_period_id!==pid)].map(l=>l.sport_id);
@@ -2331,6 +2349,7 @@ function renderProgrammeSetup(){
     <p class="hint">${isYear
       ? 'The sports each year group learns this year. Add <b>T1</b>, <b>T2</b>… to keep a sport for that term, e.g. "Athletics T3" before sports day.'
       : 'This term\'s own list. Leave a box empty to use the whole year\'s list.'}
+      <b>Weeks:</b> "TT 4w, Dance 4w" runs TT for 4 weeks, then Dance for 4, and so on through the term; a sport with no weeks ("Basketball") runs the whole term in one of the class's lessons, the other lessons following the blocks.
       Year groups with girls', boys' and mixed classes get a row per group: fill it only when that group has its own sports.</p>
     <table><thead><tr><th style="width:170px;">Year group</th><th>Sports</th></tr></thead><tbody></tbody></table></div>`);
   const tbody = panel.querySelector('tbody');
@@ -2339,7 +2358,7 @@ function renderProgrammeSetup(){
     ['', ...groupsOf(yg.id)].forEach(g=>{
       const n = g ? inYg.filter(c=>groupOf(c)===g).length : 0;
       const termLists = isYear && !g ? terms.filter(p=>listRows(yg.id, p.id).length).map(p=>`${p.name}: ${listText(yg.id, p.id)}`) : [];
-      const hint = g ? `same as ${yg.name}` : termLists.length ? `set term by term (${termLists.join(' · ')})` : !isYear && yearList ? `whole year: ${yearList}` : isYear ? 'e.g. Football, Volleyball, Athletics T3' : 'e.g. Football, Volleyball';
+      const hint = g ? `same as ${yg.name}` : termLists.length ? `set term by term (${termLists.join(' · ')})` : !isYear && yearList ? `whole year: ${yearList}` : isYear ? 'e.g. Football, Volleyball, Athletics T3' : 'e.g. TT 4w, Dance 4w, Basketball';
       const label = g ? `<span style="padding-left:14px;">↳ ${g} <span class="hint">${n} class${n===1?'':'es'}</span></span>` : `<b>${esc(yg.name)}</b>`;
       tbody.appendChild(el(`<tr><td>${label}</td><td><input type="text" id="spl-${yg.id}-${g||'all'}" style="width:100%;" value="${esc(listText(yg.id, pid, g))}" placeholder="${esc(hint)}" onchange="editSportList('${yg.id}', this, '${g}')"></td></tr>`));
     });
@@ -2387,7 +2406,8 @@ function lessonPicksPanel(pid){
     if(swim.has(s.id)) who += `<div class="fac">swims some weeks (Swimming page); other weeks:</div>`;
     const own = pickRows(s.id, pid), cur = picksFor(s.id, pid);
     const single = own.length===1 ? sportName(own[0].sport_id) : null;
-    const auto = plan[s.id] && !plan[s.id].picked ? sportName(plan[s.id].rows[0].sport_id) : '';
+    const pr = plan[s.id] && !plan[s.id].picked ? plan[s.id].rows : [];
+    const auto = pr.length>1 ? pr.slice(0,2).map(r=>sportName(r.sport_id)+' '+r.weeks+'w').join(' → ')+' →…' : pr.length ? sportName(pr[0].sport_id) : '';
     const names = [...new Set([...dryList(c, pid).map(l=>sportName(l.sport_id)), ...(single ? [single] : [])])];
     const keep = cur.length && !single ? `<option value="__keep" selected>${esc(pickText(cur))}${own.length ? '' : ' (whole year)'}</option>` : '';
     return `<div style="border:1px solid ${own.length ? 'var(--court)' : 'var(--line)'};border-radius:6px;padding:4px 6px;margin-bottom:4px;">${who}
