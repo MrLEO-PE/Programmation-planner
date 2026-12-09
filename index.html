@@ -251,7 +251,7 @@ tr:last-child td{border-bottom:none;}
    for saved uploads), so the rest of the app is unchanged.
    Settings → "Your data" downloads / restores a backup file.
    ========================================================= */
-const TABLES = ['schools','year_groups','classes','pe_sessions','sports','facilities','sport_facilities','periods','unavailable_dates','year_group_sports','programme_entries','import_batches','uploaded_files','absences','covers','lesson_sports','weather'];
+const TABLES = ['schools','year_groups','classes','pe_sessions','sports','facilities','sport_facilities','periods','unavailable_dates','year_group_sports','programme_entries','import_batches','uploaded_files','absences','covers','lesson_sports','weather','swim_choices'];
 // foreign key column → parent table. Deleting a parent deletes its children,
 // except the links in SET_NULL, which are just cleared.
 const FK = {school_id:'schools', year_group_id:'year_groups', class_id:'classes', session_id:'pe_sessions', sport_id:'sports', facility_id:'facilities', period_id:'periods', import_batch_id:'import_batches', absence_id:'absences'};
@@ -456,7 +456,7 @@ let STATE = {
   sports: [], facilities: [], sportFacilities: [],
   periods: [], unavailable: [], ygSports: [],
   entries: [], importBatches: [], uploadedFiles: [],
-  absences: [], covers: [], picks: [], weather: []
+  absences: [], covers: [], picks: [], weather: [], swimChoices: []
 };
 let currentPage = 'dashboard';
 let currentPeriodFilter = null;
@@ -562,11 +562,11 @@ async function loadAll(){
   STATE.school = STATE.schools.find(s=>s.id===sid) || {id:sid, name:''};
   if(!sid){
     STATE.yearGroups=[]; STATE.classes=[]; STATE.sessions=[]; STATE.sports=[]; STATE.facilities=[];
-    STATE.sportFacilities=[]; STATE.periods=[]; STATE.unavailable=[]; STATE.ygSports=[]; STATE.entries=[]; STATE.importBatches=[]; STATE.uploadedFiles=[]; STATE.absences=[]; STATE.covers=[]; STATE.picks=[]; STATE.weather=[];
+    STATE.sportFacilities=[]; STATE.periods=[]; STATE.unavailable=[]; STATE.ygSports=[]; STATE.entries=[]; STATE.importBatches=[]; STATE.uploadedFiles=[]; STATE.absences=[]; STATE.covers=[]; STATE.picks=[]; STATE.weather=[]; STATE.swimChoices=[];
     renderSchoolSwitcher();
     return;
   }
-  const [yg, cls, sess, sports, fac, sf, per, unav, ygs, entries, batches, files, absences, covers, picks, weather] = await Promise.all([
+  const [yg, cls, sess, sports, fac, sf, per, unav, ygs, entries, batches, files, absences, covers, picks, weather, swimCh] = await Promise.all([
     sb.from('year_groups').select('*').eq('school_id', sid),
     sb.from('classes').select('*').eq('school_id', sid),
     fetchAllRows(()=>sb.from('pe_sessions').select('*').eq('school_id', sid)),
@@ -583,8 +583,9 @@ async function loadAll(){
     sb.from('covers').select('*').eq('school_id', sid),
     sb.from('lesson_sports').select('*').eq('school_id', sid),
     sb.from('weather').select('*').eq('school_id', sid),
+    sb.from('swim_choices').select('*').eq('school_id', sid),
   ]);
-  const results = {year_groups:yg, classes:cls, pe_sessions:sess, sports:sports, facilities:fac, sport_facilities:sf, periods:per, unavailable_dates:unav, year_group_sports:ygs, programme_entries:entries, import_batches:batches, uploaded_files:files, absences, covers, lesson_sports:picks, weather};
+  const results = {year_groups:yg, classes:cls, pe_sessions:sess, sports:sports, facilities:fac, sport_facilities:sf, periods:per, unavailable_dates:unav, year_group_sports:ygs, programme_entries:entries, import_batches:batches, uploaded_files:files, absences, covers, lesson_sports:picks, weather, swim_choices:swimCh};
   const failed = Object.entries(results).filter(([k,v])=>v.error);
   if(failed.length){
     console.error('loadAll: some queries failed', failed);
@@ -608,6 +609,7 @@ async function loadAll(){
   if(!covers.error) STATE.covers = covers.data || [];
   if(!picks.error) STATE.picks = picks.data || [];
   if(!weather.error) STATE.weather = weather.data || [];
+  if(!swimCh.error) STATE.swimChoices = swimCh.data || [];
   renderSchoolSwitcher();
 }
 
@@ -2057,6 +2059,8 @@ const isSwimName = name=>/swim/i.test(name||'');
 const dryList = (cls, scope)=>classList(cls, scope).filter(l=>!isSwimName(sportName(l.sport_id)));
 // does the Programme have this class swim in this term? true / false, or null when it has no list for the term
 function swimWanted(cls, pid){
+  const own = swimChoiceOf(cls.id, pid);
+  if(own) return !!own.swim; // set on the Swimming page for this class and term
   const list = classList(cls, pid);
   return list.length ? list.some(l=>isSwimName(sportName(l.sport_id))) : null;
 }
@@ -2716,7 +2720,7 @@ function renderSwimming(){
     tbody.appendChild(el(`<tr>
       <td><b>${esc(c.name)}</b> <span class="hint">${pupilsOf(c.id) ? pupilsOf(c.id)+' pupils' : 'pupils ?'}</span></td>
       <td class="mono">${terms[c.id]||0} term${terms[c.id]===1?'':'s'} · ${before[c.id]||0} lesson${before[c.id]===1?'':'s'}${(terms[c.id]||0)>=SWIM_MAX_TERMS?' <span class="tag clay">max reached</span>':''}</td>
-      <td><select onchange="setClassSwim('${c.id}', this.value)" style="max-width:340px;" ${swimWanted(c, pid)===false && !mine ? 'disabled' : ''}><option value="" ${swimWanted(c, pid)===true ? 'disabled' : ''}>— no swimming this term —</option>${opts}</select>${progNote(c, pid)}</td>
+      <td><select onchange="setClassSwim('${c.id}', this.value)" style="max-width:340px;"><option value="">— no swimming this term —</option>${opts}</select>${progNote(c, pid)}</td>
       <td class="mono">${sess ? sessionDatesInPeriod(sess, period).length : '—'}</td>
     </tr>`));
   });
@@ -2763,7 +2767,23 @@ async function applySwim(save, msg){
   }finally{ hideLoading(); }
 }
 function applySwimPicks(picks, msg){ return applySwim(pid=>saveSwimPicks(pid, picks), msg); }
-function setClassSwim(classId, sessionId){ return applySwimPicks({[classId]: sessionId}, 'Saving swimming…'); }
+const swimChoiceOf = (classId, pid)=>STATE.swimChoices.find(x=>x.class_id===classId && x.period_id===pid);
+// swim: true / false, or null to follow the Programme again
+async function setSwimChoice(classId, pid, swim){
+  const old = STATE.swimChoices.filter(x=>x.class_id===classId && x.period_id===pid).map(x=>x.id);
+  if(old.length && !await dbWrite(sb.from('swim_choices').delete().in('id', old), 'swimming choice')) return false;
+  if(swim!==null && !await dbWrite(sb.from('swim_choices').insert({school_id: STATE.currentSchoolId, class_id: classId, period_id: pid, swim}), 'swimming choice')) return false;
+  markBuildNeeded();
+  return true;
+}
+async function setClassSwim(classId, sessionId){
+  if(!await setSwimChoice(classId, STATE._swimPeriodId, !!sessionId)) return;
+  return applySwimPicks({[classId]: sessionId}, 'Saving swimming…');
+}
+async function followProgrammeSwim(classId){
+  if(!await setSwimChoice(classId, STATE._swimPeriodId, null)) return;
+  await loadAll(); render();
+}
 
 function autoArrangeSwimming(){
   const pid = STATE._swimPeriodId;
@@ -2782,9 +2802,10 @@ function autoArrangeSwimming(){
   return applySwimPicks(plan, `Booking the pool for ${Object.keys(plan).length} classes…`);
 }
 
-function clearSwimming(){
+async function clearSwimming(){
   const picks = swimPicks(STATE._swimPeriodId);
-  if(!confirm(`Remove swimming for all ${Object.keys(picks).length} classes this term?\n\nYear groups with Swimming in their Programme list for this term get a swim lesson again the next time the programme builds.`)) return;
+  if(!confirm(`Remove swimming for all ${Object.keys(picks).length} classes this term?\n\nThey stay without swimming this term, whatever the Programme says ("Follow the Programme" under a class undoes it).`)) return;
+  for(const cid of Object.keys(picks)) if(!await setSwimChoice(cid, STATE._swimPeriodId, false)) return;
   return applySwimPicks(Object.fromEntries(Object.keys(picks).map(cid=>[cid,''])), 'Clearing swimming…');
 }
 
@@ -2840,11 +2861,13 @@ async function saveSecondarySlot(periodId, slot, ticked){
   return dbWrite(sb.from('programme_entries').insert(rows), 'save secondary swimming');
 }
 
-function toggleSecondaryGroup(key, sessionId, on){
+async function toggleSecondaryGroup(key, sessionId, on){
   const slot = secondarySlots().find(s=>s.key===key);
   if(!slot) return;
   const picks = swimPicks(STATE._swimPeriodId);
   const ticked = slot.sessions.filter(s=>s.id===sessionId ? on : picks[s.class_id]===s.id);
+  const sess = byId(STATE.sessions, sessionId);
+  if(sess && !await setSwimChoice(sess.class_id, STATE._swimPeriodId, on)) return;
   return applySwim(pid=>saveSecondarySlot(pid, slot, ticked), 'Saving swimming…');
 }
 
@@ -2874,9 +2897,11 @@ const notInProgramme = (classes, pid)=>classes.filter(c=>swimWanted(c, pid)===fa
 
 // what the Programme says about this class's swimming this term, under its menu on the Swimming page
 function progNote(c, pid){
+  const own = swimChoiceOf(c.id, pid);
+  if(own) return `<div class="hint">Your choice: ${own.swim ? 'swims' : 'no swimming'} this term${own.swim && !swimPicks(pid)[c.id] ? ' (booked when the programme builds)' : ''}. <button class="tut-link" onclick="followProgrammeSwim('${c.id}')">Follow the Programme instead</button></div>`;
   const w = swimWanted(c, pid), yg = (byId(STATE.yearGroups, c.year_group_id)||{}).name || 'its year group';
   return w===true ? `<div class="hint">Programme: swims this term${swimPicks(pid)[c.id] ? '' : ' (booked when the programme builds)'}</div>`
-    : w===false ? `<div class="hint">Programme: no swimming this term. Add Swimming to ${esc(yg)}'s list to change that.</div>` : '';
+    : w===false ? `<div class="hint">Programme: no swimming this term (pick a lesson above to swim anyway).</div>` : '';
 }
 function renderSecondaryPool(m, period, picks){
   const years = `Years ${SECONDARY_SWIM_YEARS[0]}–${SECONDARY_SWIM_YEARS[1]}`;
@@ -2891,7 +2916,7 @@ function renderSecondaryPool(m, period, picks){
 
 
   const outYgs = ygNames(notInProgramme([...new Map(slots.flatMap(sl=>sl.sessions).map(s=>[s.class_id, byId(STATE.classes, s.class_id)])).values()].filter(Boolean), period.id));
-  if(outYgs) m.appendChild(el(`<div class="conflict-box" style="border-color:var(--gold);background:#fdf1de;color:var(--gold);"><b>${esc(outYgs)}: no Swimming in their ${esc(period.name)} list</b>Who swims follows the Programme, so their groups are greyed out below. Add Swimming to their list for ${esc(period.name)} (or the whole year) to give them pool periods.
+  if(outYgs) m.appendChild(el(`<div class="conflict-box" style="border-color:var(--gold);background:#fdf1de;color:var(--gold);"><b>${esc(outYgs)}: no Swimming in their ${esc(period.name)} list</b>Who swims follows the Programme, so their groups don't swim unless you tick them below. Add Swimming to their list for ${esc(period.name)} (or the whole year) to give them pool periods.
     <div style="margin-top:8px;"><button class="btn small" onclick="STATE._setupPeriodId='${period.id}'; goPage('programme-setup')">Open Programme →</button></div></div>`));
   const panel = el(`<div class="panel"><h3>Secondary (${years}) — ${esc(period.name)}</h3>
     <div class="row"><button class="btn" onclick="autoPickSecondary()">Give the busiest periods to secondary</button></div>
@@ -2909,7 +2934,7 @@ function renderSecondaryPool(m, period, picks){
       const elsewhere = !on && picks[s.class_id] ? byId(STATE.sessions, picks[s.class_id]) : null;
       const note = on ? ` · ${lessons[s.id]||0} this term` : elsewhere ? ` · swims ${when(elsewhere)}` : '';
       const notInProg = swimWanted(byId(STATE.classes, s.class_id), period.id)===false;
-      return `<label style="display:block;${notInProg && !on ? 'opacity:.55;' : ''}" ${notInProg ? 'title="Programme: no swimming this term"' : ''}><input type="checkbox" ${on?'checked':''} ${!on && (why || elsewhere || notInProg)?'disabled':''} onchange="toggleSecondaryGroup('${slot.key}','${s.id}', this.checked)"> ${esc(name(s.class_id))} <span class="hint">${before[s.class_id]||0} lessons before${esc(note)}</span></label>`;
+      return `<label style="display:block;" ${notInProg ? 'title="Programme: no swimming this term; tick to swim anyway"' : ''}><input type="checkbox" ${on?'checked':''} ${!on && (why || elsewhere)?'disabled':''} onchange="toggleSecondaryGroup('${slot.key}','${s.id}', this.checked)"> ${esc(name(s.class_id))} <span class="hint">${before[s.class_id]||0} lessons before${esc(note)}</span></label>`;
     }).join('');
     const red = STATE.entries.filter(e=>e.period_id===period.id && e.status==='conflict' && sameSlot(byId(STATE.sessions, e.session_id)||{}, slot.sessions[0])).length;
     tbody.appendChild(el(`<tr><td class="mono">${when(slot.sessions[0])}</td><td class="mono">${slot.crowd}${red ? ` <span class="tag clay">${red} with no area</span>` : ''}</td><td>${boxes}${why ? `<div class="hint">${esc(why)}</div>` : ''}</td></tr>`));
