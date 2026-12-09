@@ -2679,7 +2679,7 @@ function renderSwimming(){
         </select></div>
       <div class="field" style="max-width:190px;"><label>Pool periods a week (max)</label><input type="number" min="0" max="60" value="${poolCap()}" onchange="setPoolCap(this.value)"></div>
       <button class="btn" style="align-self:flex-end;" onclick="autoArrangeSwimming()">Auto-arrange the rest</button>
-      <button class="btn secondary" style="align-self:flex-end;" onclick="clearSwimming()" ${used?'':'disabled'}>Clear this term</button>
+      <button class="btn secondary" style="align-self:flex-end;" onclick="clearSwimming()" ${used || STATE.swimChoices.some(x=>x.period_id===pid) ? '' : 'disabled'}>Clear this term</button>
     </div>
     <p class="hint">Auto-arrange keeps every choice already made, then fills free pool periods with the primary classes that have had the fewest terms of swimming, youngest first (Years 1–4 need the practice most), up to ${poolCap()} a week. A class swims ${SWIM_MAX_TERMS} terms a year at most, in one of its PE periods, and keeps last term's swim period when it's free. When those run out, a class can share a period if both classes have pupil numbers (Classes page) and together they're ${SWIM_MAX_PUPILS} or fewer. Change any class by hand below.</p>
   </div>`));
@@ -2803,9 +2803,12 @@ function autoArrangeSwimming(){
 }
 
 async function clearSwimming(){
-  const picks = swimPicks(STATE._swimPeriodId);
-  if(!confirm(`Remove swimming for all ${Object.keys(picks).length} classes this term?\n\nThey stay without swimming this term, whatever the Programme says ("Follow the Programme" under a class undoes it).`)) return;
-  for(const cid of Object.keys(picks)) if(!await setSwimChoice(cid, STATE._swimPeriodId, false)) return;
+  const pid = STATE._swimPeriodId, picks = swimPicks(pid);
+  const mine = STATE.swimChoices.filter(x=>x.period_id===pid).map(x=>x.id);
+  if(!confirm(`Remove swimming for all ${Object.keys(picks).length} classes this term and reset every class's own choice?\n\nAll classes then follow the Programme again: year groups with Swimming in their Programme list for this term get a swim lesson back when the programme builds.`)) return;
+  // every class's own choice for this term goes too
+  if(mine.length && !await dbWrite(sb.from('swim_choices').delete().in('id', mine), 'reset swimming choices')) return;
+  markBuildNeeded();
   return applySwimPicks(Object.fromEntries(Object.keys(picks).map(cid=>[cid,''])), 'Clearing swimming…');
 }
 
