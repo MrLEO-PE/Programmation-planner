@@ -2242,12 +2242,20 @@ function planTerm(pid){
     if(plan[s.id] || swim.has(s.id)) return;
     const c = clsOf(s), list = dryList(c, pid);
     if(!list.length) return;
-    if(list.some(l=>l.block_weeks)){
+    const freeNow = week[c.id].filter(x=>!swim.has(x.id) && !(plan[x.id] && plan[x.id].picked));
+    if(list.some(l=>l.block_weeks) || list.length > freeNow.length){
       // "TT 4w, Dance 4w, Basketball": sports without weeks run the whole term in one lesson each (one lesson is always
       // left for the blocks); the blocks follow each other, repeating until the term ends, starting at a different block
       // for each class and lesson so classes on at the same time are on different sports
-      const full = list.filter(l=>!l.block_weeks), timed = list.filter(l=>l.block_weeks), off = offset[c.id]||0;
-      const free = week[c.id].filter(x=>!swim.has(x.id) && !(plan[x.id] && plan[x.id].picked));
+      const free = freeNow, off = offset[c.id]||0;
+      if(!free.length) return;
+      // sports without weeks run the whole term in one lesson each, as long as one lesson is left for the rest; any that
+      // don't fit (more sports than lessons) share the term in weeks with the timed ones, so every listed sport happens
+      const untimed = list.filter(l=>!l.block_weeks), keepFull = Math.min(untimed.length, Math.max(0, free.length - 1));
+      const full = untimed.slice(0, keepFull), extra = untimed.slice(keepFull);
+      const timedGiven = list.filter(l=>l.block_weeks);
+      const share = Math.max(1, Math.round((total - timedGiven.reduce((n,l)=>n+l.block_weeks, 0)) / Math.max(1, extra.length)) || Math.round(total / (timedGiven.length + extra.length)));
+      const timed = [...timedGiven, ...extra.map(l=>({...l, block_weeks: share}))];
       // plan all the class's lessons at once: try every way of giving the full-term sports to some lessons (the
       // others follow the blocks, from the best start) and keep the one where the areas have room in the most weeks
       const fullCount = Math.min(full.length, Math.max(0, free.length-1));
@@ -2290,6 +2298,12 @@ function planTerm(pid){
     plan[s.id] = {rows:[{sport_id: pick, weeks: null, period_id: pid}], picked:false};
     take(s, pick, true);
     reg(s, plan[s.id].rows);
+  });
+  // a sport in a class's list that none of its lessons got this term: reported after the build
+  if(STATE._missing) STATE.classes.forEach(c=>{
+    const got = new Set((week[c.id]||[]).flatMap(x=>plan[x.id] ? plan[x.id].rows.map(r=>r.sport_id) : []));
+    const left = dryList(c, pid).filter(l=>!got.has(l.sport_id));
+    if(left.length && (week[c.id]||[]).some(x=>plan[x.id])) STATE._missing.push(`${c.name} (${byId(STATE.periods, pid).name}): ${left.map(l=>sportName(l.sport_id)).join(', ')} not planned`);
   });
   return plan;
 }
@@ -2997,7 +3011,7 @@ async function buildProgramme(){
   showLoading('Building the programme for every term…');
   try{
     let failed = null;
-    STATE._swaps = [];
+    STATE._swaps = []; STATE._missing = [];
     const swimNews = [], names = ids=>ids.map(id=>(byId(STATE.classes, id)||{}).name).join(', ');
     for(const p of naturalSortBy(STATE.periods, 'start_date')){
       const r = await syncSwimming(p.id);
@@ -3017,6 +3031,8 @@ async function buildProgramme(){
     const swapGroups = {};
     STATE._swaps.forEach(w=>{ const k = w.sess.id+'|'+w.from+'|'+w.to; (swapGroups[k] ||= {...w, n: 0}).n++; });
     const swapLines = Object.values(swapGroups).sort((a,b)=>b.n-a.n).map(w=>`${(byId(STATE.classes, w.sess.class_id)||{}).name} (${DAYS[w.sess.day_of_week].slice(0,3)} ${w.sess.start_time.slice(0,5)}): ${sportName(w.from)} → ${sportName(w.to)} on ${w.n} day${w.n===1?'':'s'}, no free area`);
+    if(STATE._missing.length) alert(`Some sports in the Programme have no lesson this term:\n\n${STATE._missing.slice(0,12).join('\n')}${STATE._missing.length>12 ? `\n…and ${STATE._missing.length-12} more` : ''}\n\nThe class has no lesson left for them (swimming or your own picks take the others). Add weeks, e.g. "Athletics 6w", or change a pick in "Sport for each lesson".`);
+    STATE._missing = null;
     if(swapLines.length) alert(`${swapLines.length} lesson${swapLines.length===1?'':'s'} did not get the sport planned for ${swapLines.length===1?'it':'them'} because its area was taken:\n\n${swapLines.slice(0,10).join('\n')}${swapLines.length>10 ? `\n…and ${swapLines.length-10} more` : ''}\n\nFix: give the sport another area (Programme → Sports & areas), or pick the sport yourself in "Sport for each lesson".`);
     if(failed) alert(`Could not build ${failed.name}, so the Calendar may not show your latest changes for it. Nothing you filled in was lost: try "Build the programme" again.`);
     else { STATE._progDirty = false; STATE._swimDirty = null; try{ localStorage.setItem(buildKey(), 'built'); }catch(e){} }
