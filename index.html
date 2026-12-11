@@ -251,7 +251,7 @@ tr:last-child td{border-bottom:none;}
    for saved uploads), so the rest of the app is unchanged.
    Settings → "Your data" downloads / restores a backup file.
    ========================================================= */
-const TABLES = ['schools','year_groups','classes','pe_sessions','sports','facilities','sport_facilities','periods','unavailable_dates','year_group_sports','programme_entries','import_batches','uploaded_files','absences','covers','lesson_sports','weather','swim_choices'];
+const TABLES = ['schools','year_groups','classes','pe_sessions','sports','facilities','sport_facilities','periods','unavailable_dates','year_group_sports','programme_entries','import_batches','uploaded_files','absences','covers','lesson_sports','weather','swim_choices','events'];
 // foreign key column → parent table. Deleting a parent deletes its children,
 // except the links in SET_NULL, which are just cleared.
 const FK = {school_id:'schools', year_group_id:'year_groups', class_id:'classes', session_id:'pe_sessions', sport_id:'sports', facility_id:'facilities', period_id:'periods', import_batch_id:'import_batches', absence_id:'absences'};
@@ -304,7 +304,7 @@ function removeRows(db, table, rows){
 }
 
 // Saving any of these changes what the programme is built from: the Calendar rebuilds the next time it opens.
-const BUILD_INPUTS = new Set(['year_groups','classes','pe_sessions','sports','facilities','sport_facilities','periods','unavailable_dates','year_group_sports','lesson_sports']);
+const BUILD_INPUTS = new Set(['year_groups','classes','pe_sessions','sports','facilities','sport_facilities','periods','unavailable_dates','year_group_sports','lesson_sports','events']);
 const buildKey = ()=>'pe_build_state_'+STATE.currentSchoolId;
 function markBuildNeeded(){ STATE._progDirty = true; try{ localStorage.setItem(buildKey(), 'needed'); }catch(e){} }
 // never built with this version yet counts as needed, so older programmes catch up once
@@ -406,19 +406,34 @@ async function saveSnapshot(reason){
     list.unshift(snap);
     for(const old of list.splice(SNAP_KEEP)) await idbDel(old.id);
     await idbPut('snapshots', list);
+    if(reason!=='daily copy') showUndo(snap.id, reason);
+    return snap.id;
   }catch(err){ console.error('Safety copy failed', err); }
+}
+// "Changed a lot: … Undo" bar, so going back is one click instead of a trip to Settings
+function showUndo(id, reason){
+  let bar = document.getElementById('undoBar');
+  if(!bar){
+    bar = document.createElement('div'); bar.id = 'undoBar';
+    bar.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:9999;background:#1c2321;color:#f6f5f0;border:1px solid #4a5a54;border-radius:10px;padding:10px 14px;display:flex;gap:12px;align-items:center;max-width:90vw;box-shadow:0 6px 24px rgba(0,0,0,.4);font-size:14px;';
+    document.body.appendChild(bar);
+  }
+  const what = String(reason).replace(/^before /, '');
+  bar.innerHTML = `<span>Changed a lot: ${esc(what)}.</span><button class="btn small" onclick="restoreSnapshot('${id}', true)">Undo</button><button class="btn small secondary" onclick="this.parentElement.remove()">✕</button>`;
+  clearTimeout(bar._t); bar._t = setTimeout(()=>bar.remove(), 120000);
 }
 async function dailySnapshot(){
   const list = (await idbGet('snapshots')) || [];
   if(!list.some(x=>x.day===isoDay(new Date()) && x.reason==='daily copy')) await saveSnapshot('daily copy');
 }
-async function restoreSnapshot(id){
+async function restoreSnapshot(id, quick){
   const snap = ((await idbGet('snapshots')) || []).find(x=>x.id===id);
-  if(!snap) return;
-  if(!confirm(`Go back to the copy from ${new Date(snap.at).toLocaleString()} (${snap.reason})?\n\nChanges made since then are undone. A copy of how things are now is kept first, so you can come back.`)) return;
+  if(!snap){ alert('That safety copy is no longer kept.'); return; }
+  if(!quick && !confirm(`Go back to the copy from ${new Date(snap.at).toLocaleString()} (${snap.reason})?\n\nChanges made since then are undone. A copy of how things are now is kept first, so you can come back.`)) return;
   const db = await idbGet(id);
   if(!db){ alert('That copy is missing.'); return; }
   await saveSnapshot('before going back to an older copy');
+  document.getElementById('undoBar')?.remove();
   try{ await idbPut('db', db); }catch(err){ alert('Could not go back: ' + err.message); return; }
   location.reload();
 }
@@ -456,7 +471,7 @@ let STATE = {
   sports: [], facilities: [], sportFacilities: [],
   periods: [], unavailable: [], ygSports: [],
   entries: [], importBatches: [], uploadedFiles: [],
-  absences: [], covers: [], picks: [], weather: [], swimChoices: []
+  absences: [], covers: [], picks: [], weather: [], swimChoices: [], events: []
 };
 let currentPage = 'dashboard';
 let currentPeriodFilter = null;
@@ -562,11 +577,11 @@ async function loadAll(){
   STATE.school = STATE.schools.find(s=>s.id===sid) || {id:sid, name:''};
   if(!sid){
     STATE.yearGroups=[]; STATE.classes=[]; STATE.sessions=[]; STATE.sports=[]; STATE.facilities=[];
-    STATE.sportFacilities=[]; STATE.periods=[]; STATE.unavailable=[]; STATE.ygSports=[]; STATE.entries=[]; STATE.importBatches=[]; STATE.uploadedFiles=[]; STATE.absences=[]; STATE.covers=[]; STATE.picks=[]; STATE.weather=[]; STATE.swimChoices=[];
+    STATE.sportFacilities=[]; STATE.periods=[]; STATE.unavailable=[]; STATE.ygSports=[]; STATE.entries=[]; STATE.importBatches=[]; STATE.uploadedFiles=[]; STATE.absences=[]; STATE.covers=[]; STATE.picks=[]; STATE.weather=[]; STATE.swimChoices=[]; STATE.events=[];
     renderSchoolSwitcher();
     return;
   }
-  const [yg, cls, sess, sports, fac, sf, per, unav, ygs, entries, batches, files, absences, covers, picks, weather, swimCh] = await Promise.all([
+  const [yg, cls, sess, sports, fac, sf, per, unav, ygs, entries, batches, files, absences, covers, picks, weather, swimCh, evs] = await Promise.all([
     sb.from('year_groups').select('*').eq('school_id', sid),
     sb.from('classes').select('*').eq('school_id', sid),
     fetchAllRows(()=>sb.from('pe_sessions').select('*').eq('school_id', sid)),
@@ -584,8 +599,9 @@ async function loadAll(){
     sb.from('lesson_sports').select('*').eq('school_id', sid),
     sb.from('weather').select('*').eq('school_id', sid),
     sb.from('swim_choices').select('*').eq('school_id', sid),
+    sb.from('events').select('*').eq('school_id', sid),
   ]);
-  const results = {year_groups:yg, classes:cls, pe_sessions:sess, sports:sports, facilities:fac, sport_facilities:sf, periods:per, unavailable_dates:unav, year_group_sports:ygs, programme_entries:entries, import_batches:batches, uploaded_files:files, absences, covers, lesson_sports:picks, weather, swim_choices:swimCh};
+  const results = {year_groups:yg, classes:cls, pe_sessions:sess, sports:sports, facilities:fac, sport_facilities:sf, periods:per, unavailable_dates:unav, year_group_sports:ygs, programme_entries:entries, import_batches:batches, uploaded_files:files, absences, covers, lesson_sports:picks, weather, swim_choices:swimCh, events:evs};
   const failed = Object.entries(results).filter(([k,v])=>v.error);
   if(failed.length){
     console.error('loadAll: some queries failed', failed);
@@ -610,6 +626,7 @@ async function loadAll(){
   if(!picks.error) STATE.picks = picks.data || [];
   if(!weather.error) STATE.weather = weather.data || [];
   if(!swimCh.error) STATE.swimChoices = swimCh.data || [];
+  if(!evs.error) STATE.events = evs.data || [];
   renderSchoolSwitcher();
 }
 
@@ -1983,6 +2000,7 @@ function renderPeriods(){
     ubody.appendChild(el(`<tr><td class="mono">${u.date}</td><td>${esc(u.label)}</td><td>${per?esc(per.name):'<span class="hint">any</span>'}</td>
       <td><button class="btn small danger" onclick="deleteRow('unavailable_dates','${u.id}')">Delete</button></td></tr>`));
   });
+  m.appendChild(eventsPanel());
 }
 async function addPeriod(){
   const name = document.getElementById('perName').value.trim();
@@ -2121,6 +2139,38 @@ async function editSportList(ygId, input, group='', classId=null){
   const back = id && document.getElementById(id);
   if(back){ back.focus(); if(at!=null) back.setSelectionRange(at, at); }
 }
+/* ---- Events (sports day, gala, exam week): areas that close and year groups that are away on those dates ---- */
+const eventsOn = date=>STATE.events.filter(e=>e.start_date<=date && date<=(e.end_date||e.start_date));
+const closedByEvent = (date, facId)=>(eventsOn(date).find(e=>(e.facility_ids||[]).includes(facId))||{}).label;
+const awayByEvent = (date, ygId)=>ygId ? (eventsOn(date).find(e=>(e.year_group_ids||[]).includes(ygId))||{}).label : undefined;
+async function addEvent(){
+  const v = id=>document.getElementById(id).value.trim();
+  const label = v('evLabel'), from = v('evFrom'), to = v('evTo') || from;
+  const facs = [...document.querySelectorAll('.evFac:checked')].map(x=>x.value), ygs = [...document.querySelectorAll('.evYg:checked')].map(x=>x.value);
+  if(!label || !from || to<from){ alert('Give the event a name and a valid From / To date.'); return; }
+  if(!facs.length && !ygs.length){ alert('Tick the areas that close and/or the year groups that are away.'); return; }
+  if(!await dbWrite(sb.from('events').insert({school_id: STATE.currentSchoolId, label, start_date: from, end_date: to, facility_ids: facs, year_group_ids: ygs}), 'add event')) return;
+  await loadAll(); render();
+}
+function eventsPanel(){
+  const names = (ids, list)=>(ids||[]).map(id=>(byId(list, id)||{}).name).filter(Boolean).join(', ');
+  const panel = el(`<div class="panel"><h3>Events (sports day, gala, exam week)</h3>
+    <p class="hint">On these dates the lessons move around the event: the areas you tick are closed (lessons take the sport's other areas), and the year groups you tick have no PE (shown "away" in the Calendar). Whole days only.</p>
+    <div class="row"><div class="field"><label>Event</label><input type="text" id="evLabel" placeholder="e.g. Sports day"></div>
+      <div class="field"><label>From</label><input type="date" id="evFrom"></div><div class="field"><label>To (optional)</label><input type="date" id="evTo"></div></div>
+    <div class="field" style="margin-top:8px;"><label>Areas closed</label><div class="select-multi">${STATE.facilities.map(f=>`<label class="chip" style="cursor:pointer;"><input type="checkbox" class="evFac" value="${f.id}" style="margin-right:6px;">${esc(f.name)}</label>`).join('') || '<span class="hint">No areas yet.</span>'}</div></div>
+    <div class="field" style="margin-top:8px;"><label>Year groups away (no PE)</label><div class="select-multi">${STATE.yearGroups.map(g=>`<label class="chip" style="cursor:pointer;"><input type="checkbox" class="evYg" value="${g.id}" style="margin-right:6px;">${esc(g.name)}</label>`).join('') || '<span class="hint">No year groups yet.</span>'}</div></div>
+    <button class="btn" style="margin-top:12px;" onclick="addEvent()">Add event</button>
+    <table style="margin-top:14px;"><thead><tr><th>Event</th><th>Dates</th><th>Areas closed</th><th>Year groups away</th><th></th></tr></thead><tbody></tbody></table></div>`);
+  const tb = panel.querySelector('tbody');
+  if(!STATE.events.length) tb.appendChild(el(`<tr><td colspan="5" class="empty">No events yet.</td></tr>`));
+  [...STATE.events].sort((a,b)=>a.start_date.localeCompare(b.start_date)).forEach(e=>tb.appendChild(el(`<tr><td><b>${esc(e.label)}</b></td>
+    <td class="mono">${e.start_date}${e.end_date && e.end_date!==e.start_date ? ' → '+e.end_date : ''}</td><td>${esc(names(e.facility_ids, STATE.facilities)) || '—'}</td><td>${esc(names(e.year_group_ids, STATE.yearGroups)) || '—'}</td>
+    <td><button class="btn small danger" onclick="deleteRow('events','${e.id}')">Delete</button></td></tr>`)));
+  panel.querySelectorAll('.select-multi input').forEach(cb=>cb.addEventListener('change',()=>cb.closest('label').classList.toggle('on', cb.checked)));
+  return panel;
+}
+
 function toggleClassLists(ygId){ const o = STATE._openClasses ||= new Set(); o.has(ygId) ? o.delete(ygId) : o.add(ygId); render(); }
 function switchSetupPeriod(pid){ STATE._setupPeriodId = pid; render(); }
 
@@ -2164,6 +2214,7 @@ async function pickLessonSport(sessId, sel){
 }
 
 // Why lessons have no free area: one line per time of the week and sport, e.g. "Fri 08:45 · team games for 2I, 3S: ..."
+const closedFor = (date, facIds)=>[...new Set(eventsOn(date).filter(e=>(e.facility_ids||[]).some(f=>facIds.includes(f))).map(e=>e.label))].join(', ');
 function conflictReasons(entries){
   const groups = {};
   entries.filter(e=>e.status==='conflict').forEach(e=>{
@@ -2180,7 +2231,7 @@ function conflictReasons(entries){
     const holders = STATE.entries.filter(x=>x.date===g.date && ids.includes(x.facility_id) && timesOverlap(byId(STATE.sessions, x.session_id)||{}, g.s))
       .map(x=>`${name(x)} (${sportName(x.sport_id)})`);
     return `${DAYS[g.s.day_of_week].slice(0,3)} ${g.s.start_time.slice(0,5)} · ${sportName(g.sport)} for ${[...g.classes].join(', ')}: `
-      + (areas.length ? `${areas.join(', ')} ${holders.length ? 'already used by '+holders.join(', ') : 'taken then'}` : 'it has no area yet');
+      + (areas.length ? `${areas.join(', ')} ${[holders.length ? 'already used by '+holders.join(', ') : '', closedFor(g.date, ids) ? 'closed for '+closedFor(g.date, ids) : ''].filter(Boolean).join('; ') || 'taken then'}` : 'it has no area yet');
   });
 }
 const RED_ADVICE = 'To fix: give the sport another area (Programme → Sports &amp; areas), add another sport to the year group\'s list, or pick a free space in the red lesson.';
@@ -2447,6 +2498,7 @@ function renderProgrammeSetup(){
   if(noArea.length) m.appendChild(el(`<div class="conflict-box"><b>No area yet for: ${esc(noArea.map(s=>s.name).join(', '))}</b>Add them in the Areas tab of your sheet, or on the Sports &amp; areas tab above. Lessons with these sports can't be placed until then.</div>`));
 
   m.appendChild(lessonPicksPanel(pid));
+  const lb = lastBuildPanel(); if(lb) m.appendChild(lb);
 
   const planned = STATE.entries.filter(e=>e.status!=='manual').length;
   const clashes = STATE.entries.filter(e=>e.status==='conflict').length;
@@ -2511,6 +2563,7 @@ const poolCap = ()=>{ const n = STATE.school && STATE.school.pool_periods; retur
 async function setPoolCap(value){
   const n = Math.round(Number(value));
   if(!Number.isFinite(n) || n<0 || n>60){ alert('Enter a number of pool periods a week from 0 to 60.'); render(); return; }
+  if(n < poolCap()) await saveSnapshot(`before lowering the pool to ${n} periods a week`);
   if(!await dbWrite(sb.from('schools').update({pool_periods: n}).eq('id', STATE.currentSchoolId), 'save pool periods')) return;
   markBuildNeeded(); // the next build books or frees pool periods to match
   await loadSchools(); await loadAll(); render();
@@ -2806,6 +2859,7 @@ async function clearSwimming(){
   const pid = STATE._swimPeriodId, picks = swimPicks(pid);
   const mine = STATE.swimChoices.filter(x=>x.period_id===pid).map(x=>x.id);
   if(!confirm(`Remove swimming for all ${Object.keys(picks).length} classes this term and reset every class's own choice?\n\nAll classes then follow the Programme again: year groups with Swimming in their Programme list for this term get a swim lesson back when the programme builds.`)) return;
+  await saveSnapshot(`before clearing swimming (${(byId(STATE.periods, pid)||{}).name})`);
   // every class's own choice for this term goes too
   if(mine.length && !await dbWrite(sb.from('swim_choices').delete().in('id', mine), 'reset swimming choices')) return;
   markBuildNeeded();
@@ -3034,6 +3088,24 @@ async function syncSwimming(pid){
   return out;
 }
 
+/* What the last build did that you should look at, kept (also after a reload) until you dismiss it. */
+const lastBuildKey = ()=>'pe_lastbuild_'+STATE.currentSchoolId;
+function saveLastBuild(b){ try{ localStorage.setItem(lastBuildKey(), JSON.stringify({...b, at: new Date().toISOString()})); }catch(e){} }
+function lastBuild(){ try{ return JSON.parse(localStorage.getItem(lastBuildKey()) || 'null'); }catch(e){ return null; } }
+function dismissLastBuild(){ try{ localStorage.removeItem(lastBuildKey()); }catch(e){} render(); }
+function lastBuildPanel(){
+  const b = lastBuild();
+  if(!b || !(b.swim.length || b.missing.length || b.swaps.length || b.red || b.failed)) return null;
+  const sec = (title, lines)=>lines.length ? `<div style="margin-top:8px;"><b>${title}</b><ul style="margin:4px 0 0 18px;">${lines.slice(0,8).map(x=>`<li>${esc(x)}</li>`).join('')}${lines.length>8 ? `<li>…and ${lines.length-8} more</li>` : ''}</ul></div>` : '';
+  return el(`<div class="panel" style="border-color:var(--gold);"><h3>Last build · ${esc(new Date(b.at).toLocaleString())}</h3>
+    ${b.failed ? `<p><b>Could not build ${esc(b.failed)}.</b> Nothing you filled in was lost: build again.</p>` : ''}
+    ${sec('Swimming followed the Programme', b.swim)}
+    ${sec('Sports in the Programme with no lesson this term', b.missing)}
+    ${sec('Lessons that did not get the planned sport (no free area)', b.swaps)}
+    ${b.red ? `<div style="margin-top:8px;"><b>${b.red} lesson${b.red===1?'':'s'} with no free area</b> (shown red in the Calendar; the reasons are above each week and on the Programme page).</div>` : ''}
+    <div style="margin-top:10px;"><button class="btn small secondary" onclick="dismissLastBuild()">Dismiss</button></div></div>`);
+}
+
 async function buildProgramme(){
   if(!STATE.periods.length){ alert('Add your terms first (Terms & holidays).'); return; }
   showLoading('Building the programme for every term…');
@@ -3049,7 +3121,6 @@ async function buildProgramme(){
       if(r.added.length) swimNews.push(`${p.name}: swimming booked for ${names(r.added)}`);
       if(r.full.length) swimNews.push(`${p.name}: no pool period left (or already ${SWIM_MAX_TERMS} terms this year) for ${names(r.full)}`);
     }
-    if(swimNews.length) alert('Swimming now follows the Programme:\n\n' + swimNews.join('\n') + '\n\nChoose which lesson each class swims in on the Swimming page.');
     for(const p of failed ? [] : naturalSortBy(STATE.periods, 'start_date')){
       let done = false;
       try{ done = await generateTerm(p.id); }catch(err){ console.error('Build failed for', p.name, err); }
@@ -3059,12 +3130,11 @@ async function buildProgramme(){
     const swapGroups = {};
     STATE._swaps.forEach(w=>{ const k = w.sess.id+'|'+w.from+'|'+w.to; (swapGroups[k] ||= {...w, n: 0}).n++; });
     const swapLines = Object.values(swapGroups).sort((a,b)=>b.n-a.n).map(w=>`${(byId(STATE.classes, w.sess.class_id)||{}).name} (${DAYS[w.sess.day_of_week].slice(0,3)} ${w.sess.start_time.slice(0,5)}): ${sportName(w.from)} → ${sportName(w.to)} on ${w.n} day${w.n===1?'':'s'}, no free area`);
-    if(STATE._missing.length) alert(`Some sports in the Programme have no lesson this term:\n\n${STATE._missing.slice(0,12).join('\n')}${STATE._missing.length>12 ? `\n…and ${STATE._missing.length-12} more` : ''}\n\nThe class has no lesson left for them (swimming or your own picks take the others). Add weeks, e.g. "Athletics 6w", or change a pick in "Sport for each lesson".`);
-    STATE._missing = null;
-    if(swapLines.length) alert(`${swapLines.length} lesson${swapLines.length===1?'':'s'} did not get the sport planned for ${swapLines.length===1?'it':'them'} because its area was taken:\n\n${swapLines.slice(0,10).join('\n')}${swapLines.length>10 ? `\n…and ${swapLines.length-10} more` : ''}\n\nFix: give the sport another area (Programme → Sports & areas), or pick the sport yourself in "Sport for each lesson".`);
+    const missingLines = STATE._missing.slice(); STATE._missing = null;
     if(failed) alert(`Could not build ${failed.name}, so the Calendar may not show your latest changes for it. Nothing you filled in was lost: try "Build the programme" again.`);
     else { STATE._progDirty = false; STATE._swimDirty = null; try{ localStorage.setItem(buildKey(), 'built'); }catch(e){} }
     await loadAll();
+    saveLastBuild({swim: swimNews, missing: missingLines, swaps: swapLines, red: STATE.entries.filter(e=>e.status==='conflict').length, failed: failed ? failed.name : null});
   }finally{ hideLoading(); }
   render();
 }
@@ -3159,7 +3229,10 @@ async function generateTerm(periodId){
     const planned = x=>{ const p = plan[x.sess.id]; return p ? STATE.sportFacilities.filter(l=>l.sport_id===p.rows[0].sport_id).length : 99; };
     todays.sort((a,b)=>planned(a)-planned(b)); // stable: keeps the older-first order among equals
     const dayStart = newEntries.length;
+    // events: closed areas are busy all day; year groups that are away get no lesson
+    eventsOn(date).forEach(ev=>(ev.facility_ids||[]).forEach(f=>markOccupied(date, '00:00', '24:00', f)));
     for(const {cls, sess} of todays){
+      if(awayByEvent(date, cls.year_group_id)) continue;
       {
         // skip if manual entry already covers this class/session/date
         if(keepManual.some(e=>e.class_id===cls.id && e.session_id===sess.id && e.date===date)) continue;
@@ -3197,7 +3270,7 @@ async function generateTerm(periodId){
       for(const f of STATE.sportFacilities.filter(l=>l.sport_id===e.sport_id).map(l=>l.facility_id)){
         const holder = today.find(x=>x!==e && x.facility_id===f && timesOverlap(sessOf(x), sessOf(e)));
         if(!holder) continue;
-        const other = STATE.sportFacilities.filter(l=>l.sport_id===holder.sport_id).map(l=>l.facility_id).find(g=>g!==f && !usedAt(holder, g, e));
+        const other = STATE.sportFacilities.filter(l=>l.sport_id===holder.sport_id).map(l=>l.facility_id).find(g=>g!==f && !usedAt(holder, g, e) && !closedByEvent(date, g));
         if(!other) continue;
         holder.facility_id = other; markOccupied(date, sessOf(holder).start_time, sessOf(holder).end_time, other);
         e.facility_id = f; e.status = 'generated';
@@ -3277,6 +3350,7 @@ async function assignRescueFacility(entryId, facilityId){
 
 function renderCalendar(){
   const m = document.getElementById('main');
+  const lb = lastBuildPanel(); if(lb) m.appendChild(lb);
   m.appendChild(el(head('Calendar &amp; print','Calendar','Every lesson of your timetable, week by week, in the same order as your sheet. Each lesson shows its sport and area once the programme is built. Click a lesson to edit it.')));
 
   const perOptions = `<option value="">All periods</option>` + STATE.periods.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
@@ -3317,7 +3391,7 @@ function renderCalendar(){
   const booked = new Set(STATE.entries.map(e=>e.date+'|'+e.session_id));
   const todo = [];
   STATE.periods.forEach(p=>STATE.sessions.forEach(s=>sessionDatesInPeriod(s, p).forEach(date=>{
-    if(!booked.has(date+'|'+s.id)) todo.push({date, session_id:s.id, class_id:s.class_id, period_id:p.id, status:'todo'});
+    if(!booked.has(date+'|'+s.id)) todo.push({date, session_id:s.id, class_id:s.class_id, period_id:p.id, status:'todo', away: awayByEvent(date, (byId(STATE.classes, s.class_id)||{}).year_group_id)});
   })));
   let entries = [...STATE.entries, ...todo];
   if(STATE._calPeriodFilter) entries = entries.filter(e=>e.period_id===STATE._calPeriodFilter);
@@ -3362,7 +3436,7 @@ function renderCalendar(){
   const dayHead = (wk, i)=>{
     const d = new Date(wk+'T00:00:00'); d.setDate(d.getDate()+i);
     const date = isoDay(d), off = STATE.unavailable.find(u=>u.date===date);
-    return `${DAYS[i]} <span class="hint">${date.slice(8)}/${date.slice(5,7)}</span>${off?`<br><span class="tag clay" style="white-space:normal;">${esc(holidayLabel(off.label)||'No school')}</span>`:''}`;
+    return `${DAYS[i]} <span class="hint">${date.slice(8)}/${date.slice(5,7)}</span>${off?`<br><span class="tag clay" style="white-space:normal;">${esc(holidayLabel(off.label)||'No school')}</span>`:''}${eventsOn(date).map(e=>`<br><span class="tag" style="white-space:normal;background:#dbe8f7;color:#1f4e79;">${esc(e.label)}</span>`).join('')}`;
   };
 
   // one week at a time: opens on this week (next week at the weekend, or the next school week in a holiday)
@@ -3434,7 +3508,7 @@ function renderCalendar(){
           }
           return `<div class="status-${swim?'swim':e.status}" style="border-radius:6px;padding:4px 6px;margin-bottom:4px;${e.id?`cursor:pointer;" onclick="editEntry('${e.id}')"`:'"'}>
             <div class="sport">${cls?esc(cls.name):'?'}${teacher?' — '+esc(teacher):''}${cover?' → '+esc(cover)+' (cover)':''}</div>
-            <div class="fac">${sp?esc(sp.name):e.id?'unassigned':'no sport yet'}${fac?' · '+esc(fac.name):''}${(mv=>mv ? ` → <b>${mv.to ? esc(mv.to.name) : 'no safe area'}</b> (${mv.weather})` : '')(moveOf(e))}${teacher?'':' · <span style="opacity:.75">no teacher set</span>'}</div>
+            <div class="fac">${sp?esc(sp.name):e.away?'away: '+esc(e.away):e.id?'unassigned':'no sport yet'}${fac?' · '+esc(fac.name):''}${(mv=>mv ? ` → <b>${mv.to ? esc(mv.to.name) : 'no safe area'}</b> (${mv.weather})` : '')(moveOf(e))}${(lbl=>lbl ? ` <b>· ${esc(lbl)}</b>` : '')(e.id && (closedByEvent(e.date, e.facility_id) || awayByEvent(e.date, (cls||{}).year_group_id)))}${teacher?'':' · <span style="opacity:.75">no teacher set</span>'}</div>
             ${rescue}
           </div>`;
         }).join('');
@@ -3623,7 +3697,7 @@ function weatherMoves(date){
     const s = sessOf(e), w = weatherAt(date, s);
     const own = STATE.sportFacilities.filter(l=>l.sport_id===e.sport_id).map(l=>byId(STATE.facilities, l.facility_id)).filter(Boolean);
     const indoor = STATE.facilities.filter(f=>areaKind(f)==='indoor' && !own.includes(f) && !/pool/i.test(f.name)); // no dry lesson in the pool
-    const to = [...own, ...indoor].find(f=>!closedBy(f, w) && !taken.some(t=>t.f===f.id && timesOverlap(t.s, s)));
+    const to = [...own, ...indoor].find(f=>!closedBy(f, w) && !closedByEvent(date, f.id) && !taken.some(t=>t.f===f.id && timesOverlap(t.s, s)));
     if(to) taken.push({s, f: to.id});
     return {entry: e, sess: s, weather: w, from: byId(STATE.facilities, e.facility_id), to: to || null};
   });
@@ -4013,6 +4087,9 @@ function exportWorkbook(){
     unavRows.push([u.date, u.label||'', byId(STATE.periods, u.period_id)?.name || 'any']);
   });
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(unavRows), 'Unavailable dates');
+  const evRows = [['Event','From','To','Areas closed','Year groups away']];
+  STATE.events.forEach(e=>evRows.push([e.label, e.start_date, e.end_date||e.start_date, (e.facility_ids||[]).map(id=>(byId(STATE.facilities, id)||{}).name).filter(Boolean).join(', '), (e.year_group_ids||[]).map(id=>(byId(STATE.yearGroups, id)||{}).name).filter(Boolean).join(', ')]));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(evRows), 'Events');
 
   const stamp = new Date().toISOString().slice(0,10);
   XLSX.writeFile(wb, `${schoolName.replace(/[^a-zA-Z0-9]+/g,'-')}-pe-programme-${stamp}.xlsx`);
